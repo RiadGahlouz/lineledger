@@ -1,13 +1,17 @@
 <?php
 
 use App\Contracts\ClientSafeException;
+use App\Exceptions\Deletion\DeletionBlockedException;
 use App\Exceptions\EditLocks\RecordEditLockedException;
 use App\Exceptions\Posting\AlreadyPostedException;
 use App\Http\Middleware\AuthenticateApiKey;
 use App\Http\Middleware\BindMcpCompany;
 use App\Http\Middleware\CheckSiteMaintenance;
+use App\Http\Middleware\EnsureAiFeaturesEnabled;
 use App\Http\Middleware\EnsureApiAbility;
+use App\Http\Middleware\EnsureApiPermission;
 use App\Http\Middleware\EnsureCompanyMembership;
+use App\Http\Middleware\EnsureEmailIsVerified;
 use App\Http\Middleware\EnsureLegalAcceptance;
 use App\Http\Middleware\EnsurePortalAudience;
 use App\Http\Middleware\EnsureUserHasCompany;
@@ -21,7 +25,9 @@ use App\Http\Middleware\SetCompanyUrlDefaults;
 use App\Http\Middleware\SetLocale;
 use App\Http\Middleware\VerifyTurnstile;
 use App\Models\Company;
+use App\Services\Deletion\DeletionBlocker;
 use App\Support\Http\TrustedHosts;
+use App\Support\Invitations\InvitationEntry;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Foundation\Application;
@@ -88,11 +94,16 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->alias([
+            // Laravel's `verified`, unless REQUIRE_EMAIL_VERIFICATION=false.
+            'verified' => EnsureEmailIsVerified::class,
             'auth.api_key' => AuthenticateApiKey::class,
             'api.ability' => EnsureApiAbility::class,
+            'api.permission' => EnsureApiPermission::class,
             'portal.company' => ResolvePortalCompany::class,
             'portal.audience' => EnsurePortalAudience::class,
             'mcp.company' => BindMcpCompany::class,
+            // After whichever middleware binds the organization on an MCP route.
+            'ai.enabled' => EnsureAiFeaturesEnabled::class,
             '2fa.confirm' => RequireTwoFactorConfirmation::class,
             'api.edit_lock' => RejectEditLockedRecords::class,
         ]);
@@ -108,6 +119,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prependToPriorityList(
             SubstituteBindings::class,
             EnsureApiAbility::class,
+        );
+        $middleware->prependToPriorityList(
+            SubstituteBindings::class,
+            EnsureApiPermission::class,
         );
 
         // Same reason on the web side: EnsureCompanyMembership binds
@@ -157,6 +172,12 @@ return Application::configure(basePath: dirname(__DIR__))
                 return route($loginRoute, ['company' => $slug]);
             }
 
+            // An invitation link followed while signed out: the form the invited
+            // person needs, telling them who invited them.
+            if ($request->routeIs('invitations.accept')) {
+                return InvitationEntry::guestUrl($request->route('invitation'));
+            }
+
             return route('login');
         });
     })
@@ -195,6 +216,17 @@ return Application::configure(basePath: dirname(__DIR__))
                 return response()->json(['message' => $e->clientSafeMessage()], 423, [
                     'Retry-After' => (string) $e->retryAfterSeconds,
                 ]);
+            }
+        });
+
+        // A delete something else still depends on: 409 Conflict, with each
+        // reason and, where there is one, the record to deal with first.
+        $exceptions->render(function (DeletionBlockedException $e, Request $request) {
+            if ($request->is('api/*')) {
+                return response()->json([
+                    'message' => $e->clientSafeMessage(),
+                    'blockers' => array_map(fn (DeletionBlocker $b): array => ['message' => $b->message], $e->blockers),
+                ], 409);
             }
         });
 

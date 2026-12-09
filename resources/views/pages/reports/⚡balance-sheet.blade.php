@@ -1,6 +1,7 @@
 <?php
 
 use App\Concerns\EmailsReport;
+use App\Concerns\ExportsInDocumentLanguage;
 use App\Concerns\HasCustomReportHeader;
 use App\Concerns\HasReportAsOfDate;
 use App\Concerns\HasReportChart;
@@ -9,7 +10,9 @@ use App\Concerns\HasReportNumberFormat;
 use App\Concerns\Memorizable;
 use App\Enums\AccountSubtype;
 use App\Enums\AccountType;
+use App\Enums\PermissionAction;
 use App\Enums\ReportStatement;
+use App\Livewire\Attributes\Requires;
 use App\Models\Account;
 use App\Models\Company;
 use App\Models\ReportSection;
@@ -30,6 +33,7 @@ use Livewire\Component;
 
 new #[Title('Balance Sheet')] class extends Component {
     use EmailsReport;
+    use ExportsInDocumentLanguage;
     use HasCustomReportHeader;
     use HasReportAsOfDate;
     use HasReportChart;
@@ -266,6 +270,7 @@ new #[Title('Balance Sheet')] class extends Component {
         return ReportChartBuilder::balanceSheet($this->report, $this->chartContext());
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportCsv()
     {
         $r = $this->report;
@@ -344,6 +349,7 @@ new #[Title('Balance Sheet')] class extends Component {
         );
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportXlsx()
     {
         return app(XlsxExporter::class)->balanceSheet(
@@ -356,19 +362,22 @@ new #[Title('Balance Sheet')] class extends Component {
         );
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportPdf()
     {
-        return app(PdfExporter::class)->download('pdf.reports.balance-sheet', [
-            'company' => $this->company,
-            'report' => $this->report,
-            'asOf' => $this->asOf,
-            'showComparison' => $this->showComparison,
-            'comparisonNote' => $this->comparisonNote,
-            'title' => $this->effectiveTitle('Balance Sheet'),
-            'labels' => $this->labels,
-            'fmt' => $this->numberFormat,
-            'notes' => $this->reportNotes,
-        ], "balance-sheet-{$this->asOf}.pdf");
+        return $this->inDocumentLanguage(function () {
+            return app(PdfExporter::class)->download('pdf.reports.balance-sheet', [
+                'company' => $this->company,
+                'report' => $this->report,
+                'asOf' => $this->asOf,
+                'showComparison' => $this->showComparison,
+                'comparisonNote' => $this->comparisonNote,
+                'title' => $this->effectiveTitle(__('Balance Sheet')),
+                'labels' => $this->labels,
+                'fmt' => $this->numberFormat,
+                'notes' => $this->reportNotes,
+            ], "balance-sheet-{$this->asOf}.pdf");
+        });
     }
 }; ?>
 

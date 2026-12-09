@@ -2,11 +2,13 @@
 
 namespace App\Notifications\Sales;
 
+use App\Contracts\CustomerFacingNotification;
 use App\Enums\CustomerStatementType;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Services\Reporting\CustomerStatementPdfRenderer;
 use App\Services\Reporting\OpenDocumentAgingBuilder;
+use App\Support\DocumentNumbers;
 use App\Support\Locales;
 use Carbon\CarbonImmutable;
 use Illuminate\Bus\Queueable;
@@ -23,7 +25,7 @@ use Illuminate\Support\Str;
  * serializes trivially; the PDF is rendered at delivery time so the job stays
  * small.
  */
-class CustomerStatementNotification extends Notification implements ShouldQueue
+class CustomerStatementNotification extends Notification implements CustomerFacingNotification, ShouldQueue
 {
     use Queueable;
 
@@ -65,6 +67,11 @@ class CustomerStatementNotification extends Notification implements ShouldQueue
         $this->locale = Locales::forDocument($contact, $company);
     }
 
+    public function sendingCompany(): Company
+    {
+        return $this->company;
+    }
+
     /**
      * @return array<int, string>
      */
@@ -89,7 +96,7 @@ class CustomerStatementNotification extends Notification implements ShouldQueue
         // statement types print as their total.
         $balance = app(OpenDocumentAgingBuilder::class)
             ->summaryRowForContact($this->company, 'ar', $end, $this->contact)['total'];
-        $amount = number_format($balance / 100, 2).' '.$this->company->currency_code;
+        $amount = DocumentNumbers::using($this->company, fn (): string => DocumentNumbers::number($balance / 100, 2)).' '.$this->company->currency_code;
 
         $renderer = app(CustomerStatementPdfRenderer::class);
 

@@ -64,6 +64,10 @@ new #[Title('Documentation — Reports')] class extends Component {}; ?>
             <li>{{ __('Download — export the report as CSV, Excel, or PDF from the dropdown.') }}</li>
         </ul>
 
+        <x-docs.callout type="note" heading="{{ __('Paper size and language of report PDFs') }}">
+            {{ __('Every report PDF — downloaded, printed, emailed, sent on a schedule, or bundled into a management report package — prints on the organization’s Paper size and in its Document language, both set under Settings → Organizations. An organization in Canada or the United States starts on Letter, anywhere else on A4. Set the Document language to Français and the statements, agings, sales tax, payroll summaries and the rest print in French, seeded account names included, whatever language you use LineLedger in; the report on screen stays in your own language, and so do CSV and Excel downloads. Combined reports across several organizations print in your own language, since each organization has its own.') }}
+        </x-docs.callout>
+
         <x-docs.figure
             src="{{ asset('docs/screenshots/reports/control-bar-full.png') }}"
             alt="{{ __('The Income Statement control bar showing Period, Start, End, Compare, Basis, Negatives, Numbers, Title, Memorize, Email, Sections, Print, and Download') }}"
@@ -353,6 +357,10 @@ new #[Title('Documentation — Reports')] class extends Component {}; ?>
         </flux:text>
 
         <flux:text>
+            {{ __('When the VAT agency is on HMRC’s Flat Rate Scheme, the VAT Return works the boxes out under the scheme — Box 1 from a flat percentage of your turnover including VAT, and Box 6 including VAT — and shows the calculation in a panel beneath them. The Sales Tax report keeps showing the VAT recorded in your books, with a note pointing to the VAT Return for the figure to pay.') }}
+        </flux:text>
+
+        <flux:text>
             {{ __('How each box is worked out is set out on') }}
             <a class="underline" href="{{ route('docs.united-kingdom') }}" wire:navigate>{{ __('United Kingdom & VAT') }}</a>{{ __('.') }}
         </flux:text>
@@ -431,7 +439,12 @@ new #[Title('Documentation — Reports')] class extends Component {}; ?>
 
         <flux:heading size="md" class="mt-6">{{ __('Audit Logs') }}</flux:heading>
         <flux:text>
-            {{ __('A timeline of every change made inside the organization — who did what, when, and what changed. Only owners see it. The Accounting tab records every posting action (invoices, bills, credit memos, receipts, payments, cheques, deposits, journal entries, and tax returns: created, posted, reposted, or voided) with the actor, IP, and a snapshot of what changed. The Security tab records sign-ins, password and two-factor changes, team-membership changes, and API-key lifecycle events (created, rotated, revoked). Actions taken through the API are attributed to the API key rather than a person, so you can tell automated activity from manual work. The accounting log is append-only and cryptographically chained — each entry is hashed together with the one before it — so tampering is detectable. Use the Verify chain action to confirm the log has not been altered.') }}
+            {{ __('A timeline of every change made inside the organization — who did what, when, and what changed. It is Owner-only by default; a custom role can be given the Audit log activity under Settings → Users and roles. The Accounting tab records every posting action (invoices, bills, credit memos, receipts, payments, cheques, deposits, journal entries, and tax returns: created, posted, reposted, or voided) with the actor, IP, and a snapshot of what changed. The Security tab records sign-ins, password and two-factor changes, team-membership changes, and API-key lifecycle events (created, rotated, revoked). Actions taken through the API are attributed to the API key rather than a person, so you can tell automated activity from manual work. The accounting log is append-only and cryptographically chained — each entry is hashed together with the one before it — so tampering is detectable. Use the Verify chain action to confirm the log has not been altered.') }}
+        </flux:text>
+
+        <flux:heading size="md" class="mt-6">{{ __('Voided/Deleted Transactions') }}</flux:heading>
+        <flux:text>
+            {{ __('Every transaction voided or deleted in a period, newest first, with who did it and when, like the QuickBooks Desktop report of the same name. A voided transaction is still in your books, its entry and the void’s reversing entry netting to zero, and its row opens the document. A deleted one is gone from your books; its row opens the record kept of it: the document and journal lines as they stood, struck through, the reason given, and its audit trail. Anyone who can see the financial reports can open it, except a payroll record, which only members who can open pay runs see. Drafts an earlier release only hid were removed for good by the upgrade to 1.5 and show here as Draft (earlier release), by Upgrade.') }}
         </flux:text>
 
         {{-- ─────────────────── List reports ─────────────────── --}}

@@ -1,10 +1,13 @@
 <?php
 
+use App\Concerns\ExportsInDocumentLanguage;
 use App\Concerns\HasColumnToggles;
 use App\Concerns\HasCustomReportHeader;
 use App\Concerns\HasReportComparison;
 use App\Concerns\HasReportDateRange;
 use App\Concerns\HasReportDimensions;
+use App\Enums\PermissionAction;
+use App\Livewire\Attributes\Requires;
 use App\Models\Company;
 use App\Services\Reporting\CsvExporter;
 use App\Services\Reporting\PdfExporter;
@@ -18,6 +21,7 @@ use Livewire\Attributes\Title;
 use Livewire\Component;
 
 new #[Title('Sales by Item')] class extends Component {
+    use ExportsInDocumentLanguage;
     use HasColumnToggles;
     use HasCustomReportHeader;
     use HasReportComparison;
@@ -84,6 +88,7 @@ new #[Title('Sales by Item')] class extends Component {
         return $builder->mergeComparison($current, $prior);
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportCsv()
     {
         $qty = fn (float $q): string => rtrim(rtrim(number_format($q, 4, '.', ''), '0'), '.');
@@ -104,6 +109,7 @@ new #[Title('Sales by Item')] class extends Component {
         return app(CsvExporter::class)->stream("sales-by-item-{$this->startDate}-{$this->endDate}.csv", $headers, $rows);
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportXlsx()
     {
         $qty = fn (float $q): string => rtrim(rtrim(number_format($q, 4, '.', ''), '0'), '.');
@@ -139,42 +145,45 @@ new #[Title('Sales by Item')] class extends Component {
         );
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportPdf()
     {
-        $qty = fn (float $q): string => rtrim(rtrim(number_format($q, 4, '.', ''), '0'), '.');
-        $money = fn (int $c): string => number_format($c / 100, 2);
-        $curTotal = (int) $this->rows->sum(fn (ComparisonRow $r): int => $r->amountCents);
+        return $this->inDocumentLanguage(function () {
+            $qty = fn (float $q): string => rtrim(rtrim(number_format($q, 4, '.', ''), '0'), '.');
+            $money = fn (int $c): string => number_format($c / 100, 2);
+            $curTotal = (int) $this->rows->sum(fn (ComparisonRow $r): int => $r->amountCents);
 
-        if ($this->showComparison()) {
-            $pct = fn (?float $p): string => $p === null ? '—' : number_format($p, 1).'%';
-            $priorTotal = (int) $this->rows->sum(fn (ComparisonRow $r): int => $r->priorAmountCents);
-            $headers = [['label' => 'Item'], ['label' => 'Qty', 'num' => true], ['label' => 'Prior Qty', 'num' => true], ['label' => 'Qty Change', 'num' => true], ['label' => 'Sales', 'num' => true], ['label' => 'Prior', 'num' => true], ['label' => 'Change', 'num' => true], ['label' => '% Change', 'num' => true]];
-            $rows = $this->rows->map(fn (ComparisonRow $r): array => [
-                ['value' => $r->label],
-                ['value' => $qty($r->qty), 'num' => true],
-                ['value' => $qty($r->priorQty), 'num' => true],
-                ['value' => $qty($r->qtyChange()), 'num' => true],
-                ['value' => $money($r->amountCents), 'num' => true],
-                ['value' => $money($r->priorAmountCents), 'num' => true],
-                ['value' => $money($r->changeCents()), 'num' => true],
-                ['value' => $pct($r->changePct()), 'num' => true],
-            ])->all();
-            $totals = [['value' => 'Total'], ['value' => '', 'num' => true], ['value' => '', 'num' => true], ['value' => '', 'num' => true], ['value' => $money($curTotal), 'num' => true], ['value' => $money($priorTotal), 'num' => true], ['value' => $money($curTotal - $priorTotal), 'num' => true], ['value' => '', 'num' => true]];
-        } else {
-            $headers = [['label' => 'Item'], ['label' => 'Qty', 'num' => true], ['label' => 'Sales', 'num' => true]];
-            $rows = $this->rows->map(fn (ComparisonRow $r): array => [['value' => $r->label], ['value' => $qty($r->qty), 'num' => true], ['value' => $money($r->amountCents), 'num' => true]])->all();
-            $totals = [['value' => 'Total'], ['value' => '', 'num' => true], ['value' => $money($curTotal), 'num' => true]];
-        }
+            if ($this->showComparison()) {
+                $pct = fn (?float $p): string => $p === null ? '—' : number_format($p, 1).'%';
+                $priorTotal = (int) $this->rows->sum(fn (ComparisonRow $r): int => $r->priorAmountCents);
+                $headers = [['label' => __('Item')], ['label' => __('Qty'), 'num' => true], ['label' => __('Prior Qty'), 'num' => true], ['label' => __('Qty Change'), 'num' => true], ['label' => __('Sales'), 'num' => true], ['label' => __('Prior'), 'num' => true], ['label' => __('Change'), 'num' => true], ['label' => __('% Change'), 'num' => true]];
+                $rows = $this->rows->map(fn (ComparisonRow $r): array => [
+                    ['value' => $r->label],
+                    ['value' => $qty($r->qty), 'num' => true],
+                    ['value' => $qty($r->priorQty), 'num' => true],
+                    ['value' => $qty($r->qtyChange()), 'num' => true],
+                    ['value' => $money($r->amountCents), 'num' => true],
+                    ['value' => $money($r->priorAmountCents), 'num' => true],
+                    ['value' => $money($r->changeCents()), 'num' => true],
+                    ['value' => $pct($r->changePct()), 'num' => true],
+                ])->all();
+                $totals = [['value' => __('Total')], ['value' => '', 'num' => true], ['value' => '', 'num' => true], ['value' => '', 'num' => true], ['value' => $money($curTotal), 'num' => true], ['value' => $money($priorTotal), 'num' => true], ['value' => $money($curTotal - $priorTotal), 'num' => true], ['value' => '', 'num' => true]];
+            } else {
+                $headers = [['label' => __('Item')], ['label' => __('Qty'), 'num' => true], ['label' => __('Sales'), 'num' => true]];
+                $rows = $this->rows->map(fn (ComparisonRow $r): array => [['value' => $r->label], ['value' => $qty($r->qty), 'num' => true], ['value' => $money($r->amountCents), 'num' => true]])->all();
+                $totals = [['value' => __('Total')], ['value' => '', 'num' => true], ['value' => $money($curTotal), 'num' => true]];
+            }
 
-        return app(PdfExporter::class)->download('pdf.reports.list-table', [
-            'company' => $this->company,
-            'title' => $this->effectiveTitle('Sales by Item'),
-            'period' => "{$this->startDate} to {$this->endDate}".$this->comparisonNote(),
-            'headers' => $headers,
-            'rows' => $rows,
-            'totals' => $totals,
-            'emptyMessage' => 'No sales in this period.',
-        ], "sales-by-item-{$this->startDate}-{$this->endDate}.pdf");
+            return app(PdfExporter::class)->download('pdf.reports.list-table', [
+                'company' => $this->company,
+                'title' => $this->effectiveTitle(__('Sales by Item')),
+                'period' => $this->startDate.' '.__('to').' '.$this->endDate.$this->comparisonNote(),
+                'headers' => $headers,
+                'rows' => $rows,
+                'totals' => $totals,
+                'emptyMessage' => __('No sales in this period.'),
+            ], "sales-by-item-{$this->startDate}-{$this->endDate}.pdf");
+        });
     }
 }; ?>
 

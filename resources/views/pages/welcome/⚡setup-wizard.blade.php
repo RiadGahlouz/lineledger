@@ -15,6 +15,7 @@ use App\Models\Company;
 use App\Models\TaxAgency;
 use App\Rules\CompanyName;
 use App\Services\Migration\QuickBooksMigrationService;
+use App\Support\Companies\NewCompanyCountries;
 use App\Support\Currency;
 use App\Support\Defaults\ChartTemplateBuilder;
 use App\Support\SiteSettings;
@@ -107,6 +108,9 @@ new #[Layout('layouts.onboarding'), Title('Setup your organization')] class exte
 
     public bool $featuresPayroll = false;
 
+    /** The member confirms payroll is experimental; required when the Features step turns payroll on. */
+    public bool $payrollExperimentalAcknowledged = false;
+
     public bool $featuresFixedAssets = false;
 
     public bool $featuresEstimates = false;
@@ -163,6 +167,18 @@ new #[Layout('layouts.onboarding'), Title('Setup your organization')] class exte
     #[Locked]
     public ?int $createdCompanyId = null;
 
+    // The visitor's country from Cloudflare's header, kept only when this site
+    // doesn't create organizations there but a sibling site does: the country
+    // step then points them to it more prominently.
+    #[Locked]
+    public string $visitorCountry = '';
+
+    // Reached as someone's first organization (welcome.create-company) rather
+    // than an added one (companies.setup): the header then points an invited
+    // person to their invitation email.
+    #[Locked]
+    public bool $firstOrganization = false;
+
     public function mount(): void
     {
         // Only the first-company welcome path bounces existing users to the picker.
@@ -172,6 +188,19 @@ new #[Layout('layouts.onboarding'), Title('Setup your organization')] class exte
 
             return;
         }
+
+        // Someone invited to an organization joins it rather than setting one up;
+        // "Set up a new organization instead" on that screen comes back with ?new=1.
+        // This catches a stored intended URL of /welcome (signed up directly, then
+        // confirmed their email), which skips RedirectsToCurrentCompany.
+        if (request()->routeIs('welcome.create-company') && ! request()->boolean('new')
+            && Auth::user()->pendingInvitations()->isNotEmpty()) {
+            $this->redirectRoute('invitations.index', navigate: false);
+
+            return;
+        }
+
+        $this->firstOrganization = request()->routeIs('welcome.create-company');
 
         // A fresh page load carries no in-memory answers, so the only valid entry
         // point is the first step — override any ?step=N left in the URL (refresh,
@@ -201,7 +230,19 @@ new #[Layout('layouts.onboarding'), Title('Setup your organization')] class exte
             default => null,
         };
 
-        $this->country = ($geoCountry ?? $hostCountry)?->value ?? '';
+        // A site that creates organizations in one country only (COMPANY_COUNTRIES)
+        // picks it; otherwise the first signal this site accepts wins.
+        $allowed = NewCompanyCountries::all();
+        $prefill = count($allowed) === 1
+            ? $allowed[0]
+            : collect([$geoCountry, $hostCountry])->first(
+                fn (?Country $country): bool => $country !== null && NewCompanyCountries::allows($country),
+            );
+
+        $this->country = $prefill?->value ?? '';
+        $this->visitorCountry = $geoCountry !== null && NewCompanyCountries::elsewhere($geoCountry) !== null
+            ? $geoCountry->value
+            : '';
 
         $this->currency = $this->defaultCurrencyForCountry($this->countryEnum());
         $this->fiscalYearStartMonth = $this->countryEnum()?->defaultFiscalYearStartMonth() ?? 1;
@@ -728,7 +769,7 @@ new #[Layout('layouts.onboarding'), Title('Setup your organization')] class exte
         return match ($step) {
             1 => [
                 'companyName' => ['required', 'string', 'max:255', new CompanyName],
-                'country' => ['required', Rule::in(array_map(fn ($c) => $c->value, Country::cases()))],
+                'country' => ['required', Rule::in(NewCompanyCountries::values())],
                 'currency' => ['required', 'string', Rule::in(array_keys(Currency::selectable()))],
                 'timezone' => ['required', 'string', Rule::in(timezone_identifiers_list())],
                 'fiscalYearStartMonth' => ['required', 'integer', 'between:1,12'],
@@ -792,8 +833,35 @@ new #[Layout('layouts.onboarding'), Title('Setup your organization')] class exte
                     default => ['startDate' => ['nullable', 'date']],
                 },
             ),
+            4 => $this->turnsOnExperimentalPayroll()
+                ? ['payrollExperimentalAcknowledged' => ['accepted']]
+                : [],
             default => [],
         };
+    }
+
+    /**
+     * Whether the Features step turns on payroll while it is experimental: a
+     * Canadian organization, the Payroll section available and its switch on.
+     * Mirrors the conditions that show the switch, so the confirmation is
+     * required only when its checkbox is on screen.
+     */
+    public function turnsOnExperimentalPayroll(): bool
+    {
+        return Section::Payroll->isExperimental()
+            && $this->featuresPayroll
+            && $this->countryEnum() === Country::Canada
+            && SiteSettings::sectionEnabled(Section::Payroll);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function messages(): array
+    {
+        return [
+            'payrollExperimentalAcknowledged.accepted' => __('Confirm that you understand payroll is experimental before turning it on.'),
+        ];
     }
 
     /**
@@ -843,7 +911,7 @@ new #[Layout('layouts.onboarding'), Title('Setup your organization')] class exte
     public function createCompany(CreateCompany $createCompany): void
     {
         // Defense in depth: re-validate every data-bearing step server-side.
-        foreach ([1, 2, 3, 5, 6] as $s) {
+        foreach ([1, 2, 3, 4, 5, 6] as $s) {
             $rules = $this->rulesForStep($s);
 
             if ($rules !== []) {
@@ -925,7 +993,7 @@ new #[Layout('layouts.onboarding'), Title('Setup your organization')] class exte
      */
     public function beginImport(CreateCompany $createCompany): void
     {
-        foreach ([1, 2, 3, 5, 6] as $s) {
+        foreach ([1, 2, 3, 4, 5, 6] as $s) {
             $rules = $this->rulesForStep($s);
 
             if ($rules !== []) {
@@ -1022,6 +1090,9 @@ new #[Layout('layouts.onboarding'), Title('Setup your organization')] class exte
         <div class="mb-6">
             <flux:heading size="xl" level="1">{{ __('Setup your organization') }}</flux:heading>
             <flux:text>{{ __('A few quick questions tailor your chart of accounts, tax codes, and terminology. You can change everything later.') }}</flux:text>
+            @if ($firstOrganization)
+                <flux:text class="mt-2 text-sm" data-test="wizard-invitation-hint">{{ __('Joining an organization that invited you? Open the Accept invitation link in the email they sent you instead. You don’t need to set up your own.') }}</flux:text>
+            @endif
         </div>
 
         <div
@@ -1078,11 +1149,13 @@ new #[Layout('layouts.onboarding'), Title('Setup your organization')] class exte
 
                         <flux:select wire:model.live="country" :label="__('Country')" data-test="wizard-country">
                             <flux:select.option value="">{{ __('Select…') }}</flux:select.option>
-                            @foreach (Country::options() as $option)
+                            @foreach (NewCompanyCountries::options() as $option)
                                 <flux:select.option value="{{ $option['value'] }}">{{ $option['label'] }}</flux:select.option>
                             @endforeach
                         </flux:select>
                         <flux:description>{{ __("Your country can't be changed after creation.") }}</flux:description>
+
+                        <x-company-country-sites :prominent="$visitorCountry !== ''" data-test="wizard-country-sites" />
 
                         @if ($this->regions !== [])
                             <flux:select wire:model="region" :label="$this->countryEnum()?->regionLabel() ?? __('Region')" data-test="wizard-region">
@@ -1284,7 +1357,21 @@ new #[Layout('layouts.onboarding'), Title('Setup your organization')] class exte
                                     <flux:switch wire:model="featuresEmployees" :label="__('Employees')" :description="__('Track employees and reimbursements.')" data-test="wizard-features-employees" />
                                 @endif
                                 @if ($this->countryEnum() === Country::Canada && SiteSettings::sectionEnabled(Section::Payroll))
-                                    <flux:switch wire:model="featuresPayroll" :label="__('Payroll')" :description="__('Run Canadian payroll: pay employees, calculate CPP/EI/income tax, write cheques and prepare PD7A/T4/ROE.')" data-test="wizard-features-payroll" />
+                                    {{-- Written out so the label can carry the Experimental badge (flux:switch's own label can't). --}}
+                                    <flux:field variant="inline">
+                                        <flux:switch wire:model.live="featuresPayroll" data-test="wizard-features-payroll" />
+                                        <flux:label :badge="Section::Payroll->isExperimental() ? __('Experimental') : null">{{ __('Payroll') }}</flux:label>
+                                        <flux:description>{{ __('Run Canadian payroll: pay employees, calculate CPP/EI/income tax, write cheques and prepare PD7A/T4/ROE.') }}</flux:description>
+                                        <flux:error name="featuresPayroll" />
+                                    </flux:field>
+
+                                    @if ($this->turnsOnExperimentalPayroll())
+                                        <flux:checkbox
+                                            wire:model="payrollExperimentalAcknowledged"
+                                            :label="__('I understand payroll is experimental and I will check its results before paying employees or filing.')"
+                                            data-test="wizard-payroll-experimental-ack"
+                                        />
+                                    @endif
                                 @endif
                                 <flux:switch wire:model="featuresFixedAssets" :label="__('Fixed assets')" :description="__('Track capital assets and depreciation.')" data-test="wizard-features-fixed-assets" />
                                 <flux:switch wire:model="featuresRecurringBills" :label="__('Recurring bills')" :description="__('Schedule recurring vendor bills.')" data-test="wizard-features-recurring-bills" />

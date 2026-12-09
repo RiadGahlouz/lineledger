@@ -1,8 +1,11 @@
 <?php
 
 use App\Concerns\EmailsReport;
+use App\Concerns\ExportsInDocumentLanguage;
 use App\Concerns\HasCustomReportHeader;
 use App\Concerns\Memorizable;
+use App\Enums\PermissionAction;
+use App\Livewire\Attributes\Requires;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Services\Reporting\CsvExporter;
@@ -15,6 +18,7 @@ use Livewire\Component;
 
 new #[Title('Vendor Contact List')] class extends Component {
     use EmailsReport;
+    use ExportsInDocumentLanguage;
     use HasCustomReportHeader;
     use Memorizable;
 
@@ -108,6 +112,7 @@ new #[Title('Vendor Contact List')] class extends Component {
         return array_sum(array_column($this->rows, 'balance'));
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportCsv()
     {
         return app(CsvExporter::class)->stream(
@@ -121,6 +126,7 @@ new #[Title('Vendor Contact List')] class extends Component {
         );
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportXlsx()
     {
         return app(XlsxExporter::class)->listTable(
@@ -140,34 +146,37 @@ new #[Title('Vendor Contact List')] class extends Component {
         );
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportPdf()
     {
-        return app(PdfExporter::class)->download('pdf.reports.list-table', [
-            'company' => $this->company,
-            'title' => $this->effectiveTitle('Vendor Contact List'),
-            'period' => null,
-            'headers' => [
-                ['label' => 'Name'], ['label' => 'Company'], ['label' => 'Email'], ['label' => 'Phone'],
-                ['label' => 'Billing address'], ['label' => 'Terms'], ['label' => 'Currency'],
-                ['label' => 'Open balance', 'num' => true],
-            ],
-            'rows' => collect($this->rows)->map(fn (array $row) => [
-                ['value' => $row['name']],
-                ['value' => $row['company']],
-                ['value' => $row['email']],
-                ['value' => $row['phone']],
-                ['value' => $row['address']],
-                ['value' => $row['terms']],
-                ['value' => $row['currency']],
-                ['value' => number_format($row['balance'] / 100, 2), 'num' => true],
-            ])->all(),
-            'totals' => [
-                ['value' => 'Total'], ['value' => ''], ['value' => ''], ['value' => ''],
-                ['value' => ''], ['value' => ''], ['value' => ''],
-                ['value' => number_format($this->totalBalance() / 100, 2), 'num' => true],
-            ],
-            'emptyMessage' => 'No vendors to list.',
-        ], 'vendor-contact-list.pdf');
+        return $this->inDocumentLanguage(function () {
+            return app(PdfExporter::class)->download('pdf.reports.list-table', [
+                'company' => $this->company,
+                'title' => $this->effectiveTitle(__('Vendor Contact List')),
+                'period' => null,
+                'headers' => [
+                    ['label' => __('Name')], ['label' => __('Company')], ['label' => __('Email')], ['label' => __('Phone')],
+                    ['label' => __('Billing address')], ['label' => __('Terms')], ['label' => __('Currency')],
+                    ['label' => __('Open balance'), 'num' => true],
+                ],
+                'rows' => collect($this->rows)->map(fn (array $row) => [
+                    ['value' => $row['name']],
+                    ['value' => $row['company']],
+                    ['value' => $row['email']],
+                    ['value' => $row['phone']],
+                    ['value' => $row['address']],
+                    ['value' => $row['terms']],
+                    ['value' => $row['currency']],
+                    ['value' => number_format($row['balance'] / 100, 2), 'num' => true],
+                ])->all(),
+                'totals' => [
+                    ['value' => __('Total')], ['value' => ''], ['value' => ''], ['value' => ''],
+                    ['value' => ''], ['value' => ''], ['value' => ''],
+                    ['value' => number_format($this->totalBalance() / 100, 2), 'num' => true],
+                ],
+                'emptyMessage' => __('No vendors to list.'),
+            ], 'vendor-contact-list.pdf');
+        });
     }
 }; ?>
 

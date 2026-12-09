@@ -14,27 +14,31 @@ new #[Title('Documentation — Payroll')] class extends Component {}; ?>
             {{ __('Payroll runs Canadian payroll end to end: you set up each employee once, run pay on a schedule, and the app calculates every statutory deduction, posts the wages to your books, writes the cheques, and produces a pay statement for each employee. Around the pay run it also tracks hours, vacation, sick and other time off, and lets staff request leave and log time from the employee portal. Each remitting period it tells you what to send the CRA and records the payment; at year end it produces T4s and the rest. Payroll is a Canada-only feature and is turned off until you enable it. The examples below use our sample business, Demo Company Inc.') }}
         </flux:text>
 
+        <x-docs.callout type="warning" :heading="__('Payroll is experimental')">
+            {{ __('Payroll is still being tested. Check each pay run’s deductions against the CRA’s Payroll Deductions Online Calculator (PDOC) before you pay employees or send a remittance, and review T4, T4A, RL-1 and ROE slips before you file them. The Calculation check page shows which results have been confirmed against CRA figures.') }}
+        </x-docs.callout>
+
         {{-- ───────────────────────── Turning payroll on ───────────────────────── --}}
         <flux:heading size="lg" class="mt-8">{{ __('Turning payroll on') }}</flux:heading>
         <flux:text>
-            {{ __('Payroll is off by default. Switch it on for a Canadian organization and a Payroll group appears in the sidebar with Overview, Employee setup, Staff calendar, Pay runs, and a Reports section underneath (Remittance history, PD7A, Workers’ comp, T4 slips, Record of Employment, and Calculation check). The rest of the payroll reports — Payroll register, Revenu Québec remittance, T4A and RL-1 slips — sit in the Employees & Payroll group of the Reports page. The setup screens live under Settings → Payroll, with Pay schedules and Time-off policies indented beneath it.') }}
+            {{ __('Payroll is off by default. Switch it on for a Canadian organization and a Payroll group appears in the sidebar with Overview (marked Experimental), Employee setup, Staff calendar, Pay runs, and a Reports section underneath (Remittance history, PD7A, Workers’ comp, T4 slips, Record of Employment, and Calculation check). The rest of the payroll reports — Payroll register, Revenu Québec remittance, T4A and RL-1 slips — sit in the Employees & Payroll group of the Reports page. The setup screens live under Settings → Payroll, with Pay schedules and Time-off policies indented beneath it.') }}
         </flux:text>
 
         <p><strong>{{ __('To enable payroll:') }}</strong></p>
         <ol class="list-decimal ps-6 space-y-1">
             <li>{{ __('Open Settings → Organizations and select your organization to open its edit page.') }}</li>
-            <li>{{ __('Scroll to the Features section and turn on Payroll.') }}</li>
+            <li>{{ __('Scroll to the Features section and turn on Payroll, then tick the box confirming you understand payroll is experimental.') }}</li>
             <li>{{ __('Select Save. The Payroll section now shows in the sidebar, and the full set of system payroll accounts is created for you: Wages & Salaries Expense and the employer-cost expense accounts, a payable for every deduction (CPP, EI, income tax, the Quebec set, RRSP, garnishments, benefits), Vacation Payable, Banked Time Payable, and Net Pay Clearing — the account that holds each employee’s net pay between posting the run and writing the cheque.') }}</li>
         </ol>
 
         <x-docs.callout type="note">
-            {{ __('The Payroll toggle only appears on Canadian organizations — the calculations, remittances, and slips are built around the CRA’s rules. United States and United Kingdom payroll are not part of the app today.') }}
+            {{ __('The Payroll toggle only appears on Canadian organizations — the calculations, remittances, and slips are built around the CRA’s rules. United States and United Kingdom payroll are not part of the app today. It is also hidden when the site administrator has switched the Payroll section off for the whole server; the administrator can still grant payroll to one organization from its page in the site admin portal.') }}
         </x-docs.callout>
 
         <x-docs.figure
             src="{{ asset('docs/screenshots/payroll/overview.png') }}"
-            alt="{{ __('The Payroll overview page with Employee setup, Pay schedules, Pay runs, Staff calendar, and Reports cards and a getting-started checklist') }}"
-            caption="{{ __('The Payroll overview. The cards jump to employee setup, pay schedules, pay runs, the staff calendar, and the payroll register; an amber banner appears when banked overtime is past its deadline, and the Getting started checklist walks you through first-time setup.') }}"
+            alt="{{ __('The Payroll overview page, headed Payroll with an Experimental badge, with the Payroll is experimental notice, Employee setup, Pay schedules, Pay runs, Staff calendar, and Reports cards, and a getting-started checklist') }}"
+            caption="{{ __('The Payroll overview. The Payroll is experimental notice links to the Calculation check; the cards jump to employee setup, pay schedules, pay runs, the staff calendar, and the payroll reports; an amber banner also appears when banked overtime is past its deadline, and the Getting started checklist walks you through first-time setup.') }}"
         />
 
         <flux:text>
@@ -47,7 +51,7 @@ new #[Title('Documentation — Payroll')] class extends Component {}; ?>
             {{ __('Settings → Payroll holds the employer-wide details that every pay run, remittance, and slip reads. Fill it in before your first run; the CRA numbers in particular are printed on the PD7A and the T4 Summary.') }}
         </flux:text>
         <ul class="list-disc ps-6 space-y-1">
-            <li>{{ __('CRA payroll program — your Business Number and Payroll (RP) account, and your Remittance frequency: Quarterly, Monthly (regular), Accelerated — Threshold 1 (twice monthly), or Accelerated — Threshold 2 (up to 4× monthly). The frequency sets the remitting periods on the PD7A and Revenu Québec reports, and a hint under the field spells out when each period is due (a monthly remitter pays by the 15th of the following month).') }}</li>
+            <li>{{ __('CRA payroll program — your Business Number and Payroll (RP) account; the Employer-offered dental benefits (T4 box 45) code every T4 needs; a Representative ID (RepID), only when a representative uploads your slips through Represent a Client; and your Remittance frequency: Quarterly, Monthly (regular), Accelerated — Threshold 1 (twice monthly), or Accelerated — Threshold 2 (up to 4× monthly). The frequency sets the remitting periods on the PD7A and Revenu Québec reports, and a hint under the field spells out when each period is due (a monthly remitter pays by the 15th of the following month).') }}</li>
             <li>{{ __('Revenu Québec source deductions — your Identification number (10 digits) and File number (RS and 4 digits, such as RS0001), as printed on your Remittance of Source Deductions and Employer Contributions. RL-1 slips for employees who work in Quebec are filed under them, so the RL-1 XML waits until both are set; leave them blank if no one works in Quebec.') }}</li>
             <li>{{ __('Defaults — Standard annual hours (2080 by default, 52 weeks × 40 hours; used to derive a salaried employee’s hourly rate for overtime); Weekly overtime threshold (hours), so weekly hours past it are paid at 1.5× when you pull time entries into a pay run (blank means no automatic split; 44 is typical); Post banked overtime as a dollar liability, which posts banked hours to Banked Time Payable as they are earned rather than only when they are taken; and Show the team time-off calendar in the employee portal, on by default — employees see names and dates of approved time off only, never reasons or balances.') }}</li>
             <li>{{ __('Contact & work location — the Payroll contact name, Contact email, and Contact phone the CRA can reach, and your primary Work location.') }}</li>
@@ -60,7 +64,7 @@ new #[Title('Documentation — Payroll')] class extends Component {}; ?>
 
         <x-docs.figure
             src="{{ asset('docs/screenshots/payroll/settings.png') }}"
-            alt="{{ __('The Settings → Payroll page with the CRA payroll program, Defaults, Contact & work location, Workers’ compensation, and Pay statement blocks') }}"
+            alt="{{ __('The Settings → Payroll page with the CRA payroll program, Revenu Québec source deductions, Defaults, Contact & work location, Workers’ compensation, and Pay statement blocks') }}"
             caption="{{ __('Settings → Payroll. The remittance frequency drives the remitting periods and due dates on the PD7A; the workers’ comp table feeds the Workers’ comp report.') }}"
         />
 
@@ -256,7 +260,7 @@ new #[Title('Documentation — Payroll')] class extends Component {}; ?>
             <li>{{ __('Select Calculate. The app computes gross pay and every deduction and opens the pay run for review. (Save draft keeps it without calculating.)') }}</li>
             <li>{{ __('Check each line — Gross, CPP, EI, Fed tax, Prov tax, and Net. Use Adjust on a line to override any single deduction, or Recalculate after a change; Edit takes you back to the form.') }}</li>
             <li>{{ __('Select Post pay run to record the wages, deductions, and employer cost in the general ledger. Each employee’s annual CPP, EI, QPP, and QPIP maximums count every posted pay run and every calculated one that comes before it (by pay date, then the order the runs were created), so runs post in that order: the app holds a run back until an earlier calculated run for the same employees is posted or saved back as a draft, and asks you to recalculate when another run was posted or voided after this one was calculated.') }}</li>
-            <li>{{ __('Select Write cheques, confirm the Bank account, and enter the Starting cheque number. One cheque is written per employee with positive net pay, numbered sequentially. Select Print beside any cheque for pre-printed cheque stock, or Void a single cheque to reverse just its bank entry if you misprint one.') }}</li>
+            <li>{{ __('Select Write cheques, confirm the Bank account, and enter the Starting cheque number. One cheque is written per employee with positive net pay, numbered sequentially. Select Print beside any cheque for pre-printed cheque stock, or Void a single cheque to reverse just its bank entry if you misprint one. The bin deletes a cheque as if never written, so a new one can be written for that employee; its number stays spent on the bank account.') }}</li>
             <li>{{ __('Select Stub on any line to open that employee’s pay statement — see Pay statements below.') }}</li>
         </ol>
 
@@ -274,8 +278,12 @@ new #[Title('Documentation — Payroll')] class extends Component {}; ?>
             {{ __('Under Accrue to liability, vacation pay is expensed as it is earned: each run debits Vacation Pay Expense, credits Vacation Payable, and adds to the employee’s vacation pay balance. When they take that vacation — on a time-off policy whose Code is vacation, or on a Dollars policy of its own — the pay is still paid and taxed as gross pay, but the part their balance covers is charged to Vacation Payable (or the policy’s own liability account) instead of to wages, and their balance goes down by the same amount. A policy named Vacation is given that code automatically; for any other name, enter vacation as its Code. A salaried employee’s salary keeps paying through vacation, so the hours taken, at their hourly rate, are settled the same way. Pay beyond what has accrued is still paid, and is expensed as wages: the dollar balance stops at zero, though the hours balance can go below it. Voiding the run puts it all back. Under Pay on every cheque nothing accrues, so the vacation pay on each cheque is simply wages.') }}
         </x-docs.callout>
 
+        <x-docs.callout type="warning" heading="{{ __('Deleting a pay run') }}">
+            {{ __('Delete on a pay run removes it as if it was never run: its journal entry, its draft and voided cheques and their entries, the vacation and time-off it accrued, and its hold on the time entries it paid. Because every later run counts it in the year-to-date, a posted run can be deleted only while no later posted run in the year pays the same employees (delete the newest first), no recorded remittance covers its pay date, and the year’s T4 and RL-1 slips aren’t finalized. Void or delete its posted cheques first. A run that was only calculated can always be deleted. Recalculate any later calculated run afterwards. The record of the deleted run is shown only to members who can open pay runs.') }}
+        </x-docs.callout>
+
         <x-docs.callout type="note" heading="{{ __('One person edits a record at a time') }}">
-            {{ __('If a teammate already has a pay run, an employee’s payroll setup, or a pay schedule or time-off policy open for editing, you see who is editing instead of the form, and Post pay run, Write cheques, Recalculate, Adjust, and Void wait until they are done. Owners and Admins can take over. See') }}
+            {{ __('If a teammate already has a pay run, an employee’s payroll setup, or a pay schedule or time-off policy open for editing, you see who is editing instead of the form, and Post pay run, Write cheques, Recalculate, Adjust, and Void wait until they are done. Anyone whose role can take over edit locks (Full Access, or the Owner) can take over. See') }}
             <a class="underline" href="{{ route('docs.settings') }}" wire:navigate>{{ __('Settings → Edit locks') }}</a>
             {{ __('for how a lock is held and released.') }}
         </x-docs.callout>
@@ -283,7 +291,7 @@ new #[Title('Documentation — Payroll')] class extends Component {}; ?>
         {{-- ───────────────────────── Pay statements ───────────────────────── --}}
         <flux:heading size="lg" class="mt-8">{{ __('Pay statements') }}</flux:heading>
         <flux:text>
-            {{ __('Every province requires a written statement with each pay, and the app produces one per employee per run. Once a run is calculated, each line on the pay run page has a Stub button that opens the employee’s pay statement as a PDF in a new tab; on a run that is not yet posted it is watermarked PREVIEW — not yet posted. The statement lists Earnings, Employer-paid benefits & accruals, and Deductions, each with a Current column and a YTD column, then Gross, Deductions, and Net pay, and names the employment-standards legislation it follows. Employees can download the same statement from the employee portal.') }}
+            {{ __('Every province requires a written statement with each pay, and the app produces one per employee per run. Once a run is calculated, each line on the pay run page has a Stub button that opens the employee’s pay statement as a PDF in a new tab, on the Paper size set under Settings → Organizations; on a run that is not yet posted it is watermarked PREVIEW — not yet posted. The statement lists Earnings, Employer-paid benefits & accruals, and Deductions, each with a Current column and a YTD column, then Gross, Deductions, and Net pay, and names the employment-standards legislation it follows. Employees can download the same statement from the employee portal.') }}
         </flux:text>
 
         <flux:text>
@@ -393,7 +401,7 @@ new #[Title('Documentation — Payroll')] class extends Component {}; ?>
             <li>{{ __('Open Payroll → PD7A (or the Revenu Québec remittance or Workers’ comp report) and pick the Remitting period. The tiles show what is due, the period’s due date, and whether it is Remitted or Not remitted.') }}</li>
             <li>{{ __('Pay the agency — for the CRA, enter the totals on your PD7A statement in My Business Account; for Quebec, on the TPZ-1015.R.14 in My Account for businesses.') }}</li>
             <li>{{ __('Select Record remittance. Choose the bank account under Paid from, set the Payment date, put the confirmation number in Reference, and select Record payment.') }}</li>
-            <li>{{ __('Open Payroll → Remittance history to see every remittance by Agency, Period, Due, Paid, Amount, and Status. Select Void on one recorded by mistake; its journal entry is reversed and the period can be recorded again.') }}</li>
+            <li>{{ __('Open Payroll → Remittance history to see every remittance by Agency, Period, Due, Paid, Amount, and Status. Select Void on one recorded by mistake; its journal entry is reversed and the period can be recorded again. The bin deletes one as if never recorded.') }}</li>
         </ol>
 
         <x-docs.figure
@@ -477,7 +485,7 @@ new #[Title('Documentation — Payroll')] class extends Component {}; ?>
         />
 
         <x-docs.callout type="note" heading="{{ __('File-ready exports') }}">
-            {{ __('Most reports keep their exports under a Download button; Workers’ comp has a single CSV button, and Record of Employment has separate ROE Web XML and Download worksheet buttons. T4 and RL-1 produce both the printable slips and the XML file the CRA and Revenu Québec accept for electronic filing, so a small employer can prepare and file year-end slips without separate software.') }}
+            {{ __('Most reports keep their exports under a Download button; Workers’ comp has a single CSV button, and Record of Employment has separate ROE Web XML and Download worksheet buttons. T4 and RL-1 produce both the printable slips and the XML file the CRA and Revenu Québec accept for electronic filing, so a small employer can prepare and file year-end slips without separate software. The report PDFs — the PD7A, the Revenu Québec remittance, the payroll register, the T4 and T4A summaries, and the ROE worksheet — print in the organization’s document language and on its Paper size, whatever language you use the app in. The slips printed on the CRA’s or Revenu Québec’s own forms keep those forms’ size.') }}
         </x-docs.callout>
 
         {{-- ──────────────────────── Related reports ──────────────────────── --}}

@@ -2,9 +2,11 @@
 
 namespace App\Notifications\Sales;
 
+use App\Contracts\CustomerFacingNotification;
 use App\Models\Company;
 use App\Models\Invoice;
 use App\Services\Reporting\InvoicePdfRenderer;
+use App\Support\DocumentNumbers;
 use App\Support\Locales;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -19,7 +21,7 @@ use Illuminate\Support\Str;
  * so customer replies reach them. The message body is editable per send. The PDF
  * is rendered at delivery time so the queued job stays small.
  */
-class InvoiceSharedNotification extends Notification implements ShouldQueue
+class InvoiceSharedNotification extends Notification implements CustomerFacingNotification, ShouldQueue
 {
     use Queueable;
 
@@ -42,6 +44,11 @@ class InvoiceSharedNotification extends Notification implements ShouldQueue
         $this->locale = Locales::forDocument($invoice->contact, $company);
     }
 
+    public function sendingCompany(): Company
+    {
+        return $this->company;
+    }
+
     /**
      * @return array<int, string>
      */
@@ -59,7 +66,7 @@ class InvoiceSharedNotification extends Notification implements ShouldQueue
     {
         $companyName = $this->company->brand_name ?: $this->company->name;
         $senderName = $this->senderName ?: $companyName;
-        $amount = number_format($this->invoice->total_cents / 100, 2).' '.$this->company->currency_code;
+        $amount = DocumentNumbers::using($this->company, fn (): string => DocumentNumbers::number($this->invoice->total_cents / 100, 2)).' '.$this->company->currency_code;
         $renderer = app(InvoicePdfRenderer::class);
 
         // Send from a no-reply mailbox on the platform's verified domain so the

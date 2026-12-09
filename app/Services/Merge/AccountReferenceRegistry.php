@@ -56,6 +56,9 @@ final class AccountReferenceRegistry
             ['table' => 'company_currencies', 'column' => 'ap_account_id'],
             ['table' => 'company_currencies', 'column' => 'gain_loss_account_id'],
             ['table' => 'tax_agencies', 'column' => 'payable_account_id'],
+            // UK VAT Flat Rate Scheme: where a filed return posts its two legs.
+            ['table' => 'tax_agencies', 'column' => 'flat_rate_income_account_id'],
+            ['table' => 'tax_agencies', 'column' => 'flat_rate_expense_account_id'],
             // FK-less integer defaults on contacts.
             ['table' => 'contacts', 'column' => 'default_income_account_id'],
             ['table' => 'contacts', 'column' => 'default_expense_account_id'],
@@ -144,6 +147,8 @@ final class AccountReferenceRegistry
             ['table' => 'pay_run_line_accruals', 'column' => 'expense_account_id'],
             ['table' => 'pay_run_line_accruals', 'column' => 'liability_account_id'],
             ['table' => 'payroll_cheques', 'column' => 'bank_account_id'],
+            // A deleted cheque's number stays reserved on the surviving bank account.
+            ['table' => 'deleted_transactions', 'column' => 'bank_account_id'],
             ['table' => 'payroll_remittances', 'column' => 'bank_account_id'],
 
             // Recurring templates.

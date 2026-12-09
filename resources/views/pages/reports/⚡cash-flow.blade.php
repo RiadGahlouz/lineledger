@@ -1,12 +1,15 @@
 <?php
 
 use App\Concerns\EmailsReport;
+use App\Concerns\ExportsInDocumentLanguage;
 use App\Concerns\HasCustomReportHeader;
 use App\Concerns\HasReportChart;
 use App\Concerns\HasReportComparison;
 use App\Concerns\HasReportDateRange;
 use App\Concerns\HasReportNumberFormat;
 use App\Concerns\Memorizable;
+use App\Enums\PermissionAction;
+use App\Livewire\Attributes\Requires;
 use App\Models\Company;
 use App\Services\Reporting\CsvExporter;
 use App\Services\Reporting\PdfExporter;
@@ -21,6 +24,7 @@ use Livewire\Component;
 
 new #[Title('Cash Flow Statement')] class extends Component {
     use EmailsReport;
+    use ExportsInDocumentLanguage;
     use HasCustomReportHeader;
     use HasReportChart;
     use HasReportComparison;
@@ -77,6 +81,7 @@ new #[Title('Cash Flow Statement')] class extends Component {
         return ReportChartBuilder::cashFlow($this->report, $this->chartContext());
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportCsv()
     {
         $r = $this->report;
@@ -150,6 +155,7 @@ new #[Title('Cash Flow Statement')] class extends Component {
         );
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportXlsx()
     {
         return app(XlsxExporter::class)->cashFlow(
@@ -163,18 +169,21 @@ new #[Title('Cash Flow Statement')] class extends Component {
         );
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportPdf()
     {
-        return app(PdfExporter::class)->download('pdf.reports.cash-flow', [
-            'company' => $this->company,
-            'report' => $this->report,
-            'startDate' => $this->startDate,
-            'endDate' => $this->endDate,
-            'showComparison' => $this->showComparison,
-            'comparisonNote' => $this->comparisonNote,
-            'title' => $this->effectiveTitle('Cash Flow Statement'),
-            'fmt' => $this->numberFormat,
-        ], "cash-flow-{$this->startDate}-{$this->endDate}.pdf");
+        return $this->inDocumentLanguage(function () {
+            return app(PdfExporter::class)->download('pdf.reports.cash-flow', [
+                'company' => $this->company,
+                'report' => $this->report,
+                'startDate' => $this->startDate,
+                'endDate' => $this->endDate,
+                'showComparison' => $this->showComparison,
+                'comparisonNote' => $this->comparisonNote,
+                'title' => $this->effectiveTitle(__('Cash Flow Statement')),
+                'fmt' => $this->numberFormat,
+            ], "cash-flow-{$this->startDate}-{$this->endDate}.pdf");
+        });
     }
 }; ?>
 

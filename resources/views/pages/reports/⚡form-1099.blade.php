@@ -1,6 +1,9 @@
 <?php
 
+use App\Concerns\ExportsInDocumentLanguage;
 use App\Enums\JurisdictionCapability;
+use App\Enums\PermissionAction;
+use App\Livewire\Attributes\Requires;
 use App\Models\Company;
 use App\Services\Reporting\CsvExporter;
 use App\Services\Reporting\Form1099Calculator;
@@ -15,6 +18,8 @@ use Livewire\Attributes\Url;
 use Livewire\Component;
 
 new #[Title('1099 Summary')] class extends Component {
+    use ExportsInDocumentLanguage;
+
     public Company $company;
 
     #[Url(as: 'year')]
@@ -69,6 +74,7 @@ new #[Title('1099 Summary')] class extends Component {
         return ['total' => array_sum(array_column($this->rows, 'total_cents')), 'count' => count($this->rows)];
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportCsv()
     {
         $rows = collect($this->rows)->map(fn ($r) => [
@@ -84,6 +90,7 @@ new #[Title('1099 Summary')] class extends Component {
         );
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportXlsx()
     {
         return app(XlsxExporter::class)->form1099(
@@ -94,16 +101,19 @@ new #[Title('1099 Summary')] class extends Component {
         );
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportPdf()
     {
-        return app(PdfExporter::class)->download('pdf.reports.form-1099', [
-            'company' => $this->company,
-            'rows' => $this->rows,
-            'totals' => $this->totals(),
-            'year' => $this->year,
-            // The PDF is printed in English, so the amount is too.
-            'threshold' => Money::fromCents(Form1099Threshold::centsFor($this->year), 'USD')->format('en'),
-        ], "1099-summary-{$this->year}.pdf");
+        return $this->inDocumentLanguage(function () {
+            return app(PdfExporter::class)->download('pdf.reports.form-1099', [
+                'company' => $this->company,
+                'rows' => $this->rows,
+                'totals' => $this->totals(),
+                'year' => $this->year,
+                // In the money format the PDF prints in.
+                'threshold' => \App\Support\DocumentNumbers::withSymbol(\App\Support\DocumentNumbers::number(Form1099Threshold::centsFor($this->year) / 100, 2), '$'),
+            ], "1099-summary-{$this->year}.pdf");
+        });
     }
 }; ?>
 
@@ -119,9 +129,15 @@ new #[Title('1099 Summary')] class extends Component {
             <flux:dropdown align="end">
                 <flux:button variant="primary" icon="arrow-down-tray" icon:trailing="chevron-down" :disabled="empty($this->rows)">{{ __('Download') }}</flux:button>
                 <flux:menu>
+                    @callable($this, 'exportCsv')
                     <flux:menu.item icon="document-text" wire:click="exportCsv">{{ __('CSV') }}</flux:menu.item>
+                    @endcallable
+                    @callable($this, 'exportXlsx')
                     <flux:menu.item icon="table-cells" wire:click="exportXlsx">{{ __('Excel') }}</flux:menu.item>
+                    @endcallable
+                    @callable($this, 'exportPdf')
                     <flux:menu.item icon="document" wire:click="exportPdf">{{ __('PDF') }}</flux:menu.item>
+                    @endcallable
                 </flux:menu>
             </flux:dropdown>
         </div>

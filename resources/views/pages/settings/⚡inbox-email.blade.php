@@ -35,7 +35,9 @@ new #[Title('Inbox email')] class extends Component
         Gate::authorize('update', $this->company);
 
         $this->inboundEnabled = (bool) $this->company->inbound_email_enabled;
-        $this->ocrEnabled = $this->company->inboxOcrEnabled();
+        // The saved choice, not what is in effect: it is kept while the
+        // organization's AI features are off.
+        $this->ocrEnabled = $this->company->inboxOcrOptedIn();
     }
 
     /**
@@ -77,7 +79,7 @@ new #[Title('Inbox email')] class extends Component
 
         $recorder->record(SecurityEvent::InboundEmailSettingChanged, auth()->user(), metadata: [
             'enabled' => $this->inboundEnabled,
-        ]);
+        ], company: $this->company);
 
         Flux::toast(variant: 'success', text: __('Inbound email settings saved.'));
     }
@@ -97,18 +99,40 @@ new #[Title('Inbox email')] class extends Component
         $this->company->inbound_email_token = $this->freshToken();
         $this->company->save();
 
-        $recorder->record(SecurityEvent::InboundEmailTokenRotated, auth()->user());
+        $recorder->record(SecurityEvent::InboundEmailTokenRotated, auth()->user(), company: $this->company);
 
         Flux::toast(variant: 'success', text: __('A new forwarding address has been generated.'));
     }
 
+    /**
+     * Whether the receipt-reading switch is offered: the operator turned OCR
+     * on and an Anthropic key is set (the binding InboxServiceProvider makes).
+     */
+    public function ocrOffered(): bool
+    {
+        return (bool) config('inbox.ai.enabled')
+            && config('inbox.ai.driver') !== 'null'
+            && (string) config('services.anthropic.key') !== '';
+    }
+
     public function saveOcr(): void
     {
-        if ($this->company === null) {
+        if ($this->company === null || ! $this->ocrOffered()) {
             return;
         }
 
         Gate::authorize('update', $this->company);
+
+        // With the organization's AI features off the switch renders disabled;
+        // this is the same rule for a request that turns it on anyway. Turning
+        // it off, or saving it as it already was, is always allowed.
+        if ($this->ocrEnabled && ! $this->company->aiFeaturesEnabled() && ! $this->company->inboxOcrOptedIn()) {
+            $this->ocrEnabled = false;
+
+            Flux::toast(variant: 'warning', text: __('Turn on AI features for this organization first.'));
+
+            return;
+        }
 
         $this->company->setInboxState(['ocr_enabled' => $this->ocrEnabled]);
 
@@ -177,16 +201,32 @@ new #[Title('Inbox email')] class extends Component
                     @endif
                 </form>
 
-                <flux:separator />
+                {{-- Offered only when the operator has turned OCR on and set a key, like the daily-insight AI switch. --}}
+                @if ($this->ocrOffered())
+                    <flux:separator />
 
-                <form wire:submit="saveOcr" class="space-y-4">
-                    <flux:switch
-                        wire:model="ocrEnabled"
-                        :label="__('Read receipts automatically')"
-                        :description="__('Use AI to extract the vendor, total and date from each document so a draft is pre-filled for review.')"
-                        data-test="ocr-enabled" />
-                    <flux:button type="submit" variant="primary" data-test="save-ocr">{{ __('Save') }}</flux:button>
-                </form>
+                    @php
+                        // With AI features off it can't be turned on; if it is already on it can still be turned off.
+                        $aiOff = ! $company->aiFeaturesEnabled();
+                        $ocrSwitchDisabled = $aiOff && ! $ocrEnabled;
+                    @endphp
+                    <form wire:submit="saveOcr" class="space-y-4">
+                        <flux:switch
+                            wire:model="ocrEnabled"
+                            :label="__('Read receipts automatically')"
+                            :description="__('Use AI to extract the vendor, total and date from each document so a draft is pre-filled for review.')"
+                            :disabled="$ocrSwitchDisabled"
+                            data-test="ocr-enabled" />
+                        @if ($aiOff)
+                            <flux:text class="text-sm text-muted-foreground" data-test="ocr-ai-off-note">
+                                {{ __('Not in effect while AI features are off for this organization.') }}
+                                <flux:link :href="route('companies.edit', ['company' => $company->slug])" wire:navigate>{{ __('Open organization settings') }}</flux:link>
+                            </flux:text>
+                        @endif
+                        <x-two-factor-required :feature="\App\Enums\SensitiveFeature::Ai" :company="$company" />
+                        <flux:button type="submit" variant="primary" data-test="save-ocr">{{ __('Save') }}</flux:button>
+                    </form>
+                @endif
             </div>
         @endif
     </x-pages::settings.layout>

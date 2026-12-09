@@ -2,15 +2,17 @@
 
 namespace App\Notifications\Portal;
 
+use App\Contracts\CustomerFacingNotification;
 use App\Models\Company;
 use App\Models\CustomerReceipt;
+use App\Support\DocumentNumbers;
 use App\Support\Http\CanonicalUrl;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
-class PortalPaymentReceiptNotification extends Notification implements ShouldQueue
+class PortalPaymentReceiptNotification extends Notification implements CustomerFacingNotification, ShouldQueue
 {
     use Queueable;
 
@@ -18,6 +20,11 @@ class PortalPaymentReceiptNotification extends Notification implements ShouldQue
         public CustomerReceipt $receipt,
         public Company $company,
     ) {}
+
+    public function sendingCompany(): Company
+    {
+        return $this->company;
+    }
 
     /**
      * @return array<int, string>
@@ -30,7 +37,7 @@ class PortalPaymentReceiptNotification extends Notification implements ShouldQue
     public function toMail(object $notifiable): MailMessage
     {
         $name = $this->company->brand_name ?: $this->company->name;
-        $amount = number_format($this->receipt->amount_cents / 100, 2).' '.$this->company->currency_code;
+        $amount = DocumentNumbers::using($this->company, fn (): string => DocumentNumbers::number($this->receipt->amount_cents / 100, 2)).' '.$this->company->currency_code;
 
         return (new MailMessage)
             ->subject(__('Payment received — :company', ['company' => $name]))

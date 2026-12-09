@@ -1,8 +1,11 @@
 <?php
 
+use App\Concerns\ExportsInDocumentLanguage;
 use App\Enums\JurisdictionCapability;
+use App\Enums\PermissionAction;
 use App\Enums\RoeReason;
 use App\Exceptions\Payroll\RoeExportBlockedException;
+use App\Livewire\Attributes\Requires;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Services\Reporting\PdfExporter;
@@ -16,6 +19,8 @@ use Livewire\Attributes\Url;
 use Livewire\Component;
 
 new #[Title('Record of Employment')] class extends Component {
+    use ExportsInDocumentLanguage;
+
     public Company $company;
 
     #[Url(as: 'contact')]
@@ -75,18 +80,22 @@ new #[Title('Record of Employment')] class extends Component {
         return Money::fromCents($cents)->format();
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function downloadPdf()
     {
-        $roe = $this->roe;
+        return $this->inDocumentLanguage(function () {
+            $roe = $this->roe;
 
-        abort_if($roe === null, 404);
+            abort_if($roe === null, 404);
 
-        return app(PdfExporter::class)->download('pdf.reports.roe', [
-            'company' => $this->company,
-            'roe' => $roe,
-        ], 'roe-'.$this->contactId.'.pdf');
+            return app(PdfExporter::class)->download('pdf.reports.roe', [
+                'company' => $this->company,
+                'roe' => $roe,
+            ], 'roe-'.$this->contactId.'.pdf');
+        });
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function downloadXml()
     {
         abort_if($this->contactId === null, 404);
@@ -134,8 +143,12 @@ new #[Title('Record of Employment')] class extends Component {
     @if ($this->roe)
         @php($roe = $this->roe)
         <div class="mb-4 flex justify-end gap-2">
+            @callable($this, 'downloadXml')
             <flux:button variant="ghost" icon="code-bracket" wire:click="downloadXml">{{ __('ROE Web XML') }}</flux:button>
+            @endcallable
+            @callable($this, 'downloadPdf')
             <flux:button variant="primary" icon="arrow-down-tray" wire:click="downloadPdf">{{ __('Download worksheet') }}</flux:button>
+            @endcallable
         </div>
 
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">

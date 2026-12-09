@@ -31,7 +31,7 @@ new #[Title('Documentation — Tax returns')] class extends Component {}; ?>
         {{-- ──────────────────── Which returns apply to you ───────────────────── --}}
         <flux:heading size="lg" class="mt-8">{{ __('Which returns apply to you') }}</flux:heading>
         <flux:text>
-            {{ __('LineLedger does not keep a deadline calendar or send filing reminders — you record each filing as a tax return at the time you file it with the agency. To see which CRA returns your organization is responsible for, open Settings → Tax & filing. The page opens with a Your organization panel showing your Type and Legal tier, then Forms you file: one card per return, marked Primary or Information return, with the form code, its name, a short description, a note on when it applies, and a CRA form page link to the CRA’s own page. Most cards also have an Open report button that jumps to the matching report in the Reports hub. The exception is the T1044 non-profit information return — listed beside the T2 for a non-profit corporation, and on its own for an unincorporated association — which the app does not prepare, so its card has only the CRA form page link. If no CRA income-tax return is generated for your organization type, the page says so and points you at the Sales Tax report instead.') }}
+            {{ __('You record each filing as a tax return at the time you file it with the agency; to be reminded before each one is due, add it under Deadlines. To see which CRA returns your organization is responsible for, open Settings → Tax & filing. The page opens with a Your organization panel showing your Type and Legal tier, then Forms you file: one card per return, marked Primary or Information return, with the form code, its name, a short description, a note on when it applies, and a CRA form page link to the CRA’s own page. Most cards also have an Open report button that jumps to the matching report in the Reports hub. The exception is the T1044 non-profit information return — listed beside the T2 for a non-profit corporation, and on its own for an unincorporated association — which the app does not prepare, so its card has only the CRA form page link. If no CRA income-tax return is generated for your organization type, the page says so and points you at the Sales Tax report instead.') }}
         </flux:text>
 
         <x-docs.callout type="note">
@@ -73,6 +73,8 @@ new #[Title('Documentation — Tax returns')] class extends Component {}; ?>
 
         <x-docs.callout type="note" heading="{{ __('What filing does') }}">
             {{ __('A draft’s figures recalculate from your journal entries every time you open it, and filing recalculates once more before it captures the contributing lines and the reconciliation as a permanent, audit-ready snapshot. Filing touches your ledger only through adjustments coded to an account other than the agency’s payable account: those post one journal entry, dated the last day of the period. From then on the period is locked for that agency: posting, editing, or back-dating a transaction that uses that agency’s tax codes inside the filed period is refused, so the snapshot stays a faithful record of what you reported.') }}
+            {{ __('A UK return under HMRC’s Flat Rate Scheme also posts the scheme’s effect in that entry — see') }}
+            <a class="underline" href="{{ route('docs.united-kingdom') }}#flat-rate-scheme" wire:navigate>{{ __('United Kingdom & VAT') }}</a>{{ __('.') }}
         </x-docs.callout>
 
         {{-- ────────────────── Adjustments and the reconciliation ────────────── --}}
@@ -95,7 +97,7 @@ new #[Title('Documentation — Tax returns')] class extends Component {}; ?>
         </x-docs.callout>
 
         <x-docs.callout type="note" heading="{{ __('One person edits a record at a time') }}">
-            {{ __('Only a saved draft is locked. If a teammate already has one open on the Edit form, you see who is editing instead of the form, and Owners and Admins can take over. File new return has no saved record yet, so it is never locked — two people can open it at once. The return’s page shows a banner naming who is editing it, with a Take over editing button for Owners and Admins, and while they hold the lock File return and Void are refused straight away with a message — try again once they are done. See') }}
+            {{ __('Only a saved draft is locked. If a teammate already has one open on the Edit form, you see who is editing instead of the form, and anyone whose role can take over edit locks (Full Access, or the Owner) can take over. File new return has no saved record yet, so it is never locked — two people can open it at once. The return’s page shows a banner naming who is editing it, with a Take over editing button for them, and while they hold the lock File return, Void and Delete are refused straight away with a message — try again once they are done. See') }}
             <a class="underline" href="{{ route('docs.settings') }}" wire:navigate>{{ __('Settings → Edit locks') }}</a>
             {{ __('for how a lock is held and released.') }}
         </x-docs.callout>
@@ -103,7 +105,7 @@ new #[Title('Documentation — Tax returns')] class extends Component {}; ?>
         {{-- ─────────────────────────── The return’s page ─────────────────────── --}}
         <flux:heading size="lg" class="mt-8">{{ __('The return’s page') }}</flux:heading>
         <flux:text>
-            {{ __('Selecting a Return # opens the return’s page, headed Tax return and its number, with the agency and period beneath. Badges show the status — Draft, Filed, or Void — plus Ref: with your filing reference once you have entered one, and a Filed stamp with the date, time, and who filed it. The buttons in the top-right corner depend on the status: a draft shows File return and an Actions menu holding Edit; a filed return shows Record payment (or Record refund, when the agency owes you) until a payment is posted, and an Actions menu holding Void.') }}
+            {{ __('Selecting a Return # opens the return’s page, headed Tax return and its number, with the agency and period beneath. Badges show the status — Draft, Filed, or Void — plus Ref: with your filing reference once you have entered one, and a Filed stamp with the date, time, and who filed it. The buttons in the top-right corner depend on the status: a draft shows File return and an Actions menu holding Edit and Delete; a filed return shows Record payment (or Record refund, when the agency owes you) until a payment is posted, and an Actions menu holding Void.') }}
         </flux:text>
         <flux:text>
             {{ __('Below the header, four tiles show Collected, Paid (ITCs), Adjustments, and Net owing, and the table lists the lines on the return with their Date, Entry #, Document, Bucket, and Amount. For a draft these are worked out live from the ledger and recalculate until you file; for a filed return they are the frozen snapshot. Any adjustments follow in their own table — a filed return links to the journal entry they posted — and then the Reconciliation panel. Beneath them the agency’s registration number appears when one is on file, followed by your Notes. Only a draft can be edited; a filed return is frozen, so to change one, void it and file a new return.') }}
@@ -124,7 +126,9 @@ new #[Title('Documentation — Tax returns')] class extends Component {}; ?>
         />
 
         <x-docs.callout type="note" heading="{{ __('UK VAT returns') }}">
-            {{ __('A UK organization’s return page also shows the nine boxes of the HMRC VAT return, worked out live on a draft and frozen when you file, and its tiles read Paid (Input VAT) rather than Paid (ITCs). See') }}
+            {{ __('A UK organization’s return page also shows the nine boxes of the HMRC VAT return, worked out live on a draft and frozen when you file, and its tiles read Paid (Input VAT) rather than Paid (ITCs).') }}
+            {{ __('When the VAT agency is on HMRC’s Flat Rate Scheme, the return works out what you owe as a flat percentage of your turnover including VAT: it adds a Flat Rate Scheme tile and panel, each line gets an Outside the scheme checkbox for capital goods, and filing posts the scheme’s effect to the ledger.') }}
+            {{ __('See') }}
             <a class="underline" href="{{ route('docs.united-kingdom') }}" wire:navigate>{{ __('United Kingdom & VAT') }}</a>{{ __('.') }}
         </x-docs.callout>
 
@@ -162,18 +166,31 @@ new #[Title('Documentation — Tax returns')] class extends Component {}; ?>
 
         <x-docs.figure
             src="{{ asset('docs/screenshots/tax-returns/payment-detail.png') }}"
-            alt="{{ __('A posted tax payment’s page showing the Posted badge, the GL entry link, the Ref badge, the Bank account and Direction cards, the breakdown table with Net tax remitted and Penalty rows and the Total through bank, the Posted-by stamp, and the red Void button') }}"
+            alt="{{ __('A posted tax payment’s page showing the Posted badge, the GL entry link, the Ref badge, the Bank account and Direction cards, the breakdown table with Net tax remitted and Penalty rows and the Total through bank, the Posted-by stamp, and the red Void and the Delete buttons') }}"
             caption="{{ __('A posted tax payment. The GL entry badge opens the journal entry; Void posts a reversing entry and frees the return for a corrected payment.') }}"
         />
 
         <x-docs.callout type="tip">
             {{ __('A return takes one payment at a time — while a posted payment exists, the Record payment button is hidden. Made a mistake? Open the payment and select Void: the app posts a reversing journal entry, marks the payment Void with a stamp of who voided it and when, and the return’s Record payment button comes back so you can record a corrected one.') }}
+            {{ __('Or select Delete to remove the payment as if it was never entered, which also brings Record payment back — see') }}
+            <a class="underline" href="{{ route('docs.accounting') }}#deleting-a-transaction" wire:navigate>{{ __('Deleting a transaction') }}</a>{{ __('.') }}
         </x-docs.callout>
 
         {{-- ──────────────────────────── Statuses ─────────────────────────────── --}}
         <flux:heading size="lg" class="mt-8">{{ __('Statuses') }}</flux:heading>
         <flux:text>
-            {{ __('A return moves through three statuses: Draft → Filed → Void. A draft can still be edited from Actions → Edit, and its numbers keep recalculating from your journal entries. Filing freezes the snapshot, posts any adjustments coded to other accounts, locks the period for that agency, and unlocks Record payment. Voiding reverses the adjustments’ journal entry on its original date (refused if that date is on or before your closing date), marks the return Void, keeps the snapshot rows for your audit trail, and unlocks the period so you can post in it again.') }}
+            {{ __('A return moves through three statuses: Draft → Filed → Void. A draft can still be edited from Actions → Edit or deleted from Actions → Delete, and its numbers keep recalculating from your journal entries. Filing freezes the snapshot, posts any adjustments coded to other accounts, locks the period for that agency, and unlocks Record payment. Voiding reverses the adjustments’ journal entry on its original date (refused if that date is on or before your closing date), marks the return Void, keeps the snapshot rows for your audit trail, and unlocks the period so you can post in it again.') }}
+        </flux:text>
+
+        <p><strong>{{ __('To delete a draft return:') }}</strong></p>
+        <ol class="list-decimal ps-6 space-y-1">
+            <li>{{ __('Open the draft and choose Delete from the Actions menu.') }}</li>
+            <li>{{ __('The dialog confirms that the draft never reached your books. Type a Reason if you want one kept with the record of the deletion.') }}</li>
+            <li>{{ __('Select Delete tax return. The draft and its adjustments are removed, and you land on the Tax returns list.') }}</li>
+        </ol>
+        <flux:text>
+            {{ __('The audit log and the Voided/Deleted Transactions report keep a record of the deleted draft, and its Return # is not handed out again. Delete is offered on a draft only: a filed return is a legal filing, so it is voided instead, and a voided return stays on file as the record of that filing. See') }}
+            <a class="underline" href="{{ route('docs.accounting') }}#deleting-a-transaction" wire:navigate>{{ __('Deleting a transaction') }}</a>{{ __('.') }}
         </flux:text>
 
         <p><strong>{{ __('To void a filed return:') }}</strong></p>

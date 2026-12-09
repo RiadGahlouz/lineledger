@@ -4,7 +4,10 @@ use App\Enums\AccountSubtype;
 use App\Enums\BillPaymentStatus;
 use App\Enums\BillStatus;
 use App\Enums\BillType;
+use App\Enums\PermissionAction;
 use App\Livewire\Attributes\GuardsEditLock;
+use App\Livewire\Attributes\Requires;
+use App\Livewire\Concerns\DeletesTransaction;
 use App\Livewire\Concerns\ShowsEditLock;
 use App\Models\Attachment;
 use App\Models\Bill;
@@ -12,6 +15,8 @@ use App\Models\Company;
 use App\Services\AttachmentService;
 use App\Services\Posting\BillPoster;
 use App\Services\Posting\BillReconciler;
+use App\Support\Accounting\RealizedExchange;
+use App\Support\Currency;
 use App\Support\Tax\LineTaxBreakdown;
 use Flux\Flux;
 use Illuminate\Database\Eloquent\Model;
@@ -22,6 +27,7 @@ use Livewire\Component;
 use Livewire\WithFileUploads;
 
 new #[Title('Bill')] class extends Component {
+    use DeletesTransaction;
     use ShowsEditLock;
     use WithFileUploads;
 
@@ -42,6 +48,7 @@ new #[Title('Bill')] class extends Component {
         $this->bill = $bill->load('lines.account', 'lines.taxCode', 'lines.secondaryTaxCode', 'contact', 'journalEntry', 'paymentApplications.payment');
     }
 
+    #[Requires(null, PermissionAction::Delete)]
     #[GuardsEditLock]
     public function void(BillPoster $poster): void
     {
@@ -74,6 +81,7 @@ new #[Title('Bill')] class extends Component {
         return min($this->bill->balanceCents(), $available);
     }
 
+    #[Requires(null, PermissionAction::Modify)]
     #[GuardsEditLock]
     public function reconcile(BillReconciler $reconciler): void
     {
@@ -91,6 +99,7 @@ new #[Title('Bill')] class extends Component {
         Flux::toast(variant: 'success', text: __('Closed :amount already settled in the ledger.', ['amount' => $this->company->currencySymbol($this->bill->currency_code).number_format($closed / 100, 2)]));
     }
 
+    #[Requires(null, PermissionAction::Modify)]
     public function uploadAttachments(AttachmentService $service): void
     {
         $this->validate(AttachmentService::uploadRules());
@@ -103,6 +112,7 @@ new #[Title('Bill')] class extends Component {
         Flux::toast(variant: 'success', text: __('Attachments uploaded.'));
     }
 
+    #[Requires(null, PermissionAction::Modify)]
     public function removeAttachment(int $id, AttachmentService $service): void
     {
         $service->remove(Attachment::findOrFail($id), $this->bill);
@@ -116,6 +126,61 @@ new #[Title('Bill')] class extends Component {
     public function attachments()
     {
         return $this->bill->attachments()->get();
+    }
+
+    /**
+     * On a foreign-currency bill, what each payment in the Payments applied
+     * table converted at: the payment's own exchange rate (null until it has
+     * one) and, once it is posted, the exchange gain (+) or loss (−) of the
+     * part applied here, against the rate this bill was booked at. Keyed by
+     * application id; empty on a home-currency bill. The payment's page has
+     * the figure its journal entry booked, which over several bills can
+     * differ from these shares by a cent.
+     *
+     * @return array<int, array{rate: ?string, realized_cents: ?int}>
+     */
+    #[Computed]
+    public function paymentExchange(): array
+    {
+        if ($this->company->isHomeCurrency($this->bill->currency_code)) {
+            return [];
+        }
+
+        $billRate = Currency::normalizeRate($this->bill->fx_rate);
+        $rows = [];
+
+        foreach ($this->bill->paymentApplications as $application) {
+            $payment = $application->payment;
+
+            if ($payment === null || $payment->status === BillPaymentStatus::Void) {
+                continue;
+            }
+
+            $rate = Currency::normalizeRate($payment->getAttribute('fx_rate'));
+
+            $rows[(int) $application->id] = [
+                'rate' => $rate,
+                'realized_cents' => $rate === null || $payment->status !== BillPaymentStatus::Posted
+                    ? null
+                    : RealizedExchange::payableShareCents((int) $application->amount_cents, $rate, $billRate),
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * The rate a foreign-currency bill was booked at, as its payments list
+     * shows it; null for a home-currency bill or one with no rate yet.
+     */
+    #[Computed]
+    public function bookedRate(): ?string
+    {
+        if ($this->company->isHomeCurrency($this->bill->currency_code)) {
+            return null;
+        }
+
+        return Currency::normalizeRate($this->bill->fx_rate);
     }
 }; ?>
 
@@ -152,43 +217,65 @@ new #[Title('Bill')] class extends Component {
 
         <div class="flex flex-wrap items-center gap-2">
             @if ($bill->status !== BillStatus::Void && $bill->status !== BillStatus::Draft && $bill->balanceCents() > 0)
+                @reaches('bill-payments.create')
                 <flux:button variant="primary" class="!hidden lg:!inline-flex" :href="route('bill-payments.create', ['company' => $company->slug, 'bill' => $bill->id])" wire:navigate data-test="pay-bill-button">
                     {{ __('Pay bill') }}
                 </flux:button>
+                @endreaches
             @endif
 
             <flux:dropdown align="end">
                 <flux:button icon:trailing="chevron-down" data-test="bill-actions-menu">{{ __('Actions') }}</flux:button>
                 <flux:menu>
                     @if ($bill->status !== BillStatus::Void && $bill->status !== BillStatus::Draft && $bill->balanceCents() > 0)
+                        @reaches('bill-payments.create')
                         <flux:menu.item class="lg:hidden" icon="credit-card" :href="route('bill-payments.create', ['company' => $company->slug, 'bill' => $bill->id])" wire:navigate data-test="pay-bill-menu-item">
                             {{ __('Pay bill') }}
                         </flux:menu.item>
+                        @endreaches
                     @endif
                     <flux:menu.item icon="printer" :href="route('bills.print', ['company' => $company->slug, 'bill' => $bill->id])" target="_blank" data-test="print-bill-button">
                         {{ __('Print') }}
                     </flux:menu.item>
                     @if ($bill->status !== BillStatus::Void)
+                        @reaches('bills.edit')
                         <flux:menu.item icon="pencil" :href="route('bills.edit', ['company' => $company->slug, 'bill' => $bill->id])" wire:navigate data-test="edit-bill-button">
                             {{ __('Edit') }}
                         </flux:menu.item>
+                        @endreaches
                     @endif
+                    @reaches('bills.create')
                     <flux:menu.item icon="document-duplicate" :href="route('bills.create', ['company' => $company->slug, 'from' => $bill->id])" wire:navigate data-test="duplicate-bill-button">
                         {{ __('Duplicate') }}
                     </flux:menu.item>
+                    @endreaches
                     @if ($bill->status !== BillStatus::Void && $bill->status !== BillStatus::Draft && $bill->bill_type === BillType::Vendor && $bill->balanceCents() > 0 && $this->reconcilableCents > 0)
+                        @callable($this, 'reconcile')
                         <flux:menu.item
                             icon="check-circle"
                             wire:click="reconcile"
                             wire:confirm="{{ __('Close the remaining :amount? It was already settled by a journal entry, so no new ledger entry is posted.', ['amount' => $this->company->currencySymbol($this->bill->currency_code).number_format($this->reconcilableCents / 100, 2)]) }}"
                             data-test="reconcile-bill-button"
                         >{{ __('Close settled balance') }}</flux:menu.item>
+                        @endcallable
                     @endif
                     @if ($bill->status !== BillStatus::Void && $bill->status !== BillStatus::Draft)
                         <flux:menu.separator />
+                        @callable($this, 'void')
                         <flux:menu.item icon="x-circle" variant="danger" wire:click="void" wire:confirm="{{ __('Void this bill? A reversing GL entry will be posted.') }}" data-test="void-bill-button">
                             {{ __('Void') }}
                         </flux:menu.item>
+                        @endcallable
+                    @endif
+                    @if ($this->canOfferDelete)
+                        @if ($bill->status === BillStatus::Void || $bill->status === BillStatus::Draft)
+                            <flux:menu.separator />
+                        @endif
+                        @callable($this, 'prepareDelete')
+                        <flux:menu.item icon="trash" variant="danger" wire:click="prepareDelete" data-test="delete-transaction-button">
+                            {{ __('Delete') }}
+                        </flux:menu.item>
+                        @endcallable
                     @endif
                 </flux:menu>
             </flux:dropdown>
@@ -234,6 +321,7 @@ new #[Title('Bill')] class extends Component {
                         <td class="px-4 py-2 text-right">
                             @if (optional($line->account)->subtype === AccountSubtype::FixedAsset)
                                 <flux:tooltip :content="__('Create asset record')">
+                                    @reaches('assets.create')
                                     <flux:button
                                         variant="ghost"
                                         size="sm"
@@ -242,6 +330,7 @@ new #[Title('Bill')] class extends Component {
                                         wire:navigate
                                         data-test="create-asset-from-bill-line"
                                     />
+                                    @endreaches
                                 </flux:tooltip>
                             @endif
                         </td>
@@ -271,6 +360,12 @@ new #[Title('Bill')] class extends Component {
                     <td colspan="7" class="px-4 py-2 text-right font-semibold">{{ __('Total') }}</td>
                     <td class="px-4 py-2 text-right font-mono font-semibold">{{ number_format($bill->total_cents / 100, 2) }}</td>
                 </tr>
+                @if ($bill->currency_code && ! $company->isHomeCurrency($bill->currency_code) && $bill->home_total_cents)
+                    <tr data-test="bill-home-equivalent">
+                        <td colspan="7" class="px-4 py-2 text-right text-xs text-muted-foreground">{{ __('Home equivalent (:code @ :rate)', ['code' => $company->currency_code, 'rate' => rtrim(rtrim((string) $bill->fx_rate, '0'), '.')]) }}</td>
+                        <td class="px-4 py-2 text-right font-mono text-xs text-muted-foreground">{{ number_format($bill->home_total_cents / 100, 2) }}</td>
+                    </tr>
+                @endif
                 <tr>
                     <td colspan="7" class="px-4 py-2 text-right font-medium">{{ __('Paid') }}</td>
                     <td class="px-4 py-2 text-right font-mono">{{ number_format($bill->amount_paid_cents / 100, 2) }}</td>
@@ -287,6 +382,12 @@ new #[Title('Bill')] class extends Component {
     @if ($appliedPayments->isNotEmpty())
         <div class="mt-6" data-test="bill-payment-applications">
             <flux:heading size="sm" class="mb-2">{{ __('Payments applied') }}</flux:heading>
+            {{-- A foreign bill: the rate it was booked at, to read each payment's own rate against. --}}
+            @if ($this->bookedRate !== null)
+                <flux:text class="mb-2 text-sm text-muted-foreground" data-test="bill-booked-rate">
+                    {{ __('This bill was booked at :rate. Each payment converts at its own rate, and the difference is the exchange gain or loss.', ['rate' => '1 '.$bill->currency_code.' = '.$this->bookedRate.' '.$company->currency_code]) }}
+                </flux:text>
+            @endif
             <div class="overflow-x-auto rounded-lg border border-border">
                 <table class="w-full text-sm">
                     <thead class="bg-muted">
@@ -301,6 +402,17 @@ new #[Title('Bill')] class extends Component {
                             <tr wire:key="bpa-{{ $app->id }}" data-test="bill-payment-application-row">
                                 <td class="px-4 py-2 font-mono">
                                     <a href="{{ route('bill-payments.show', ['company' => $company->slug, 'payment' => $app->payment->id]) }}" wire:navigate class="underline">{{ $app->payment->payment_no }}</a>
+                                    {{-- A foreign bill: the payment's own rate, and what it gained or lost against the bill's. --}}
+                                    @if (array_key_exists($app->id, $this->paymentExchange) && $this->paymentExchange[$app->id]['rate'] !== null)
+                                        <div class="font-sans text-xs text-muted-foreground">
+                                            <span data-test="bill-payment-rate">{{ __('Paid at :rate', ['rate' => $this->paymentExchange[$app->id]['rate']]) }}</span>
+                                            @if ($this->paymentExchange[$app->id]['realized_cents'] !== null && $this->paymentExchange[$app->id]['realized_cents'] < 0)
+                                                <span data-test="bill-payment-exchange">· {{ __('Exchange loss: :amount', ['amount' => number_format(abs($this->paymentExchange[$app->id]['realized_cents']) / 100, 2).' '.$company->currency_code]) }}</span>
+                                            @elseif ($this->paymentExchange[$app->id]['realized_cents'] !== null && $this->paymentExchange[$app->id]['realized_cents'] > 0)
+                                                <span data-test="bill-payment-exchange">· {{ __('Exchange gain: :amount', ['amount' => number_format($this->paymentExchange[$app->id]['realized_cents'] / 100, 2).' '.$company->currency_code]) }}</span>
+                                            @endif
+                                        </div>
+                                    @endif
                                 </td>
                                 <td class="px-4 py-2">{{ $app->payment->payment_date->toDateString() }}</td>
                                 <td class="px-4 py-2 text-right font-mono">{{ number_format($app->amount_cents / 100, 2) }}</td>
@@ -320,10 +432,12 @@ new #[Title('Bill')] class extends Component {
         @forelse ($this->attachments as $att)
             <div class="flex items-center justify-between rounded-md border border-border px-3 py-2" wire:key="att-{{ $att->id }}" data-test="bill-attachment-row">
                 <x-attachment-link :attachment="$att" :company="$company" />
+                @callable($this, 'removeAttachment')
                 <flux:button variant="ghost" size="sm" icon="x-mark"
                     wire:click="removeAttachment({{ $att->id }})"
                     wire:confirm="{{ __('Remove this attachment?') }}"
                     data-test="bill-attachment-remove" />
+                @endcallable
             </div>
         @empty
             <flux:text class="text-sm text-muted-foreground">{{ __('No attachments yet.') }}</flux:text>
@@ -337,9 +451,13 @@ new #[Title('Bill')] class extends Component {
         @error('newAttachments.*') <flux:text class="text-sm text-red-600">{{ $message }}</flux:text> @enderror
 
         @if (count($newAttachments) > 0)
+            @callable($this, 'uploadAttachments')
             <flux:button variant="filled" wire:click="uploadAttachments" data-test="bill-attachment-upload">
                 {{ __('Upload :count file(s)', ['count' => count($newAttachments)]) }}
             </flux:button>
+            @endcallable
         @endif
     </div>
+    <x-transaction-delete-dialog :preview="$deletionPreview" :document="$bill" />
+    <x-period-lock-override :company="$company" :message="$periodLockMessage" />
 </section>

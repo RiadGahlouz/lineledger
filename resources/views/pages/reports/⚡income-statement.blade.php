@@ -1,6 +1,7 @@
 <?php
 
 use App\Concerns\EmailsReport;
+use App\Concerns\ExportsInDocumentLanguage;
 use App\Concerns\HasCustomReportHeader;
 use App\Concerns\HasReportBasis;
 use App\Concerns\HasReportChart;
@@ -11,7 +12,9 @@ use App\Concerns\HasReportNotes;
 use App\Concerns\HasReportNumberFormat;
 use App\Concerns\Memorizable;
 use App\Enums\AccountType;
+use App\Enums\PermissionAction;
 use App\Enums\ReportStatement;
+use App\Livewire\Attributes\Requires;
 use App\Models\Account;
 use App\Models\Company;
 use App\Models\ReportSection;
@@ -32,6 +35,7 @@ use Livewire\Component;
 new #[Title('Income Statement')] class extends Component
 {
     use EmailsReport;
+    use ExportsInDocumentLanguage;
     use HasCustomReportHeader;
     use HasReportBasis;
     use HasReportChart;
@@ -194,6 +198,7 @@ new #[Title('Income Statement')] class extends Component
         return ReportChartBuilder::incomeStatement($this->report, $this->chartContext());
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportCsv()
     {
         $r = $this->report;
@@ -276,6 +281,7 @@ new #[Title('Income Statement')] class extends Component
         return $this->isCashBasis() ? '-cash' : '';
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportXlsx()
     {
         return app(XlsxExporter::class)->incomeStatement(
@@ -289,26 +295,29 @@ new #[Title('Income Statement')] class extends Component
         );
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportPdf()
     {
-        $title = $this->effectiveTitle('Income Statement');
+        return $this->inDocumentLanguage(function () {
+            $title = $this->effectiveTitle(__('Income Statement'));
 
-        if ($this->isCashBasis()) {
-            $title .= ' — '.$this->basisLabel();
-        }
+            if ($this->isCashBasis()) {
+                $title .= ' — '.$this->basisLabel();
+            }
 
-        return app(PdfExporter::class)->download('pdf.reports.income-statement', [
-            'company' => $this->company,
-            'report' => $this->report,
-            'startDate' => $this->startDate,
-            'endDate' => $this->endDate,
-            'showComparison' => $this->showComparison,
-            'comparisonNote' => $this->comparisonNote,
-            'title' => $title,
-            'labels' => $this->labels,
-            'fmt' => $this->numberFormat,
-            'notes' => $this->reportNotes,
-        ], "income-statement-{$this->startDate}-{$this->endDate}{$this->basisSuffix()}.pdf");
+            return app(PdfExporter::class)->download('pdf.reports.income-statement', [
+                'company' => $this->company,
+                'report' => $this->report,
+                'startDate' => $this->startDate,
+                'endDate' => $this->endDate,
+                'showComparison' => $this->showComparison,
+                'comparisonNote' => $this->comparisonNote,
+                'title' => $title,
+                'labels' => $this->labels,
+                'fmt' => $this->numberFormat,
+                'notes' => $this->reportNotes,
+            ], "income-statement-{$this->startDate}-{$this->endDate}{$this->basisSuffix()}.pdf");
+        });
     }
 }; ?>
 

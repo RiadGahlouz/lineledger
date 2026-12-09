@@ -27,7 +27,7 @@ new #[Title('Documentation — Lists')] class extends Component {}; ?>
         />
 
         <x-docs.callout type="note" heading="{{ __('One person edits a record at a time') }}">
-            {{ __('Every list on this page opens its records in an edit dialog, and only one person can have a record open for editing at a time. If a teammate already has it open, you see who is editing instead of the dialog, and Owners and Admins can take over. See') }}
+            {{ __('Every list on this page opens its records in an edit dialog, and only one person can have a record open for editing at a time. If a teammate already has it open, you see who is editing instead of the dialog, and anyone whose role can take over edit locks (Full Access, or the Owner) can take over. See') }}
             <a class="underline" href="{{ route('docs.settings') }}" wire:navigate>{{ __('Settings → Edit locks') }}</a>
             {{ __('for how a lock is held and released.') }}
         </x-docs.callout>
@@ -74,6 +74,10 @@ new #[Title('Documentation — Lists')] class extends Component {}; ?>
 
         <x-docs.callout type="tip" heading="{{ __('Inactive items do not disappear retroactively') }}">
             {{ __('Every list here has an Active switch. Mark an item, tax code, payment term, or payment method as inactive and it stops showing up in new pickers — but every invoice, bill, or journal entry that already used it keeps displaying it as before. Hiding a stale choice from the dropdown will never silently rewrite history.') }}
+        </x-docs.callout>
+
+        <x-docs.callout type="note" heading="{{ __('Deleting a record you never used') }}">
+            {{ __('A record entered by mistake can be deleted once it is inactive and nothing uses it: no transaction, template, budget, saved report or other record names it. Make it inactive, switch on Show inactive, and select the bin on its row (accounts, customers and vendors have Delete in the row’s menu). If something still uses it, the app says what and leaves it in place; keep it inactive, or merge it into another record where that is offered. Built-in records the app relies on, such as system accounts and the default fund, can’t be deleted. The audit log keeps a copy of what was deleted. Through the API a record doesn’t have to be inactive first, but it still must be unused.') }}
         </x-docs.callout>
 
         <x-docs.callout type="note" heading="{{ __('Bundles group items together') }}">
@@ -126,6 +130,11 @@ new #[Title('Documentation — Lists')] class extends Component {}; ?>
             <li>{{ __('Enter the Registration number (it prints on your invoices) and choose a Payable account. Leave it on “Create a new account automatically” and a Tax Payable account is created to hold tax collected for this authority.') }}</li>
             <li>{{ __('Select Save.') }}</li>
         </ol>
+
+        <flux:text>
+            {{ __('For a UK organization the agency dialog also has a Flat Rate Scheme switch, with your flat rate from each date and the two accounts that filing posts to. See') }}
+            <a class="underline" href="{{ route('docs.united-kingdom') }}#flat-rate-scheme" wire:navigate>{{ __('United Kingdom & VAT') }}</a>{{ __('.') }}
+        </flux:text>
 
         <x-docs.figure
             src="{{ asset('docs/screenshots/lists/tax-codes.png') }}"
@@ -308,7 +317,7 @@ new #[Title('Documentation — Lists')] class extends Component {}; ?>
         <ol class="list-decimal ps-6 space-y-1">
             <li>{{ __('Open Settings → Lists → Form styles, then select New style.') }}</li>
             <li>{{ __('Enter a Name.') }}</li>
-            <li>{{ __('Choose a Layout. Classic is the boxed layout with Bill to and Ship to side by side. Airy is an open layout: your details top left and logo top right, a large INVOICE heading, Invoice to (and Ship to, when the customer has a shipping address) beside the invoice number and dates, an Activity / Qty / Rate / Amount table that prints each line’s item name in bold above its description, and the balance due under a dotted rule with the customer message and your payment instructions (from invoice settings) beside it. Both layouts print the same details — terms, P.O. number, sales rep, shipping, the payment schedule and your tax numbers — so you can switch between them at any time.') }}</li>
+            <li>{{ __('Choose a Layout. Classic is the boxed layout with Bill to and Ship to side by side. Airy is an open layout: your details top left and logo top right, a large INVOICE heading, Invoice to (and Ship to, when the customer has a shipping address) beside the invoice number and dates, an Activity / Qty / Rate / Amount table that prints each line’s item name in bold above its description, and the balance due under a dotted rule with the customer message and your payment instructions (from invoice settings) beside it. Both layouts print the same details — terms, P.O. number, sales rep, shipping, the payment schedule and your tax numbers — so you can switch between them at any time, and both print on the Paper size set under Settings → Organizations.') }}</li>
             <li>{{ __('Optionally set an Accent colour as a 6-digit hex value (such as #2563eb) to tint the invoice title, table headers, and total.') }}</li>
             <li>{{ __('Add a Footer message to override the footer from your invoice settings, and turn Show logo on or off.') }}</li>
             <li>{{ __('Turn on Default style to make this the style new invoices use when none is chosen.') }}</li>
@@ -317,8 +326,8 @@ new #[Title('Documentation — Lists')] class extends Component {}; ?>
 
         <x-docs.figure
             src="{{ asset('docs/screenshots/lists/form-styles.png') }}"
-            alt="{{ __('The Form styles list showing a named style with a Default badge and an accent-colour swatch') }}"
-            caption="{{ __('The Form styles list. The Default badge marks the style new invoices use, and the Accent swatch previews the style’s colour.') }}"
+            alt="{{ __('The Form styles list showing a named style with its Layout, a Default badge, and an accent-colour swatch') }}"
+            caption="{{ __('The Form styles list. The Layout column shows Classic or Airy, the Default badge marks the style new invoices use, and the Accent swatch previews the style’s colour.') }}"
         />
 
         <x-docs.callout type="tip">

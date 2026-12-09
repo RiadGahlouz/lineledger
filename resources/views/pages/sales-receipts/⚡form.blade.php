@@ -6,6 +6,8 @@ use App\Enums\AccountType;
 use App\Enums\ItemType;
 use App\Enums\SalesReceiptStatus;
 use App\Exceptions\Posting\PeriodLockedException;
+use App\Exceptions\Posting\PostingValidationException;
+use App\Livewire\Concerns\EntersExchangeRate;
 use App\Livewire\Concerns\GuardsEditLockedForm;
 use App\Livewire\Concerns\HandlesPeriodLockOverride;
 use App\Models\Account;
@@ -29,8 +31,10 @@ use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Title;
 use Livewire\Component;
+use App\Support\Access\RecordRedirect;
 
 new #[Title('Sales receipt')] class extends Component {
+    use EntersExchangeRate;
     use GuardsEditLockedForm;
     use HandlesPeriodLockOverride;
 
@@ -68,6 +72,21 @@ new #[Title('Sales receipt')] class extends Component {
         return $this->receipt;
     }
 
+    protected function exchangeRateDocument(): ?Model
+    {
+        return $this->receipt;
+    }
+
+    protected function exchangeRateCurrencyCode(): ?string
+    {
+        return $this->currencyOfDocumentOrContact($this->contact_id);
+    }
+
+    protected function exchangeRateDate(): string
+    {
+        return $this->receipt_date;
+    }
+
     public function mount(Company $company, ?SalesReceipt $receipt = null): void
     {
         $this->company = $company;
@@ -100,6 +119,8 @@ new #[Title('Sales receipt')] class extends Component {
                 'total' => (int) $l->line_total_cents,
             ])->all();
 
+            $this->syncExchangeRate();
+
             return;
         }
 
@@ -110,6 +131,8 @@ new #[Title('Sales receipt')] class extends Component {
         $this->deposit_to_account_id = $undeposited?->id ?? $this->depositToOptions->first()?->id;
 
         $this->lines = [$this->emptyLine()];
+
+        $this->syncExchangeRate();
     }
 
     /**
@@ -256,6 +279,8 @@ new #[Title('Sales receipt')] class extends Component {
                 }
             }
         }
+
+        $this->syncExchangeRate();
     }
 
     public function startNewContact(): void
@@ -265,6 +290,7 @@ new #[Title('Sales receipt')] class extends Component {
         $this->contact_id = null;
         $this->contact_query = '';
         $this->resetErrorBag(['contact_id', 'new_contact_name']);
+        $this->syncExchangeRate();
     }
 
     public function clearContact(): void
@@ -274,6 +300,21 @@ new #[Title('Sales receipt')] class extends Component {
         $this->new_contact_name = '';
         $this->contact_query = '';
         $this->resetErrorBag(['contact_id', 'new_contact_name']);
+        $this->syncExchangeRate();
+    }
+
+    /**
+     * A new date brings the rate on file for it, filled in unless a rate was
+     * typed (see EntersExchangeRate).
+     */
+    public function updatedReceiptDate(): void
+    {
+        $this->syncExchangeRate();
+    }
+
+    public function updatedContactId(): void
+    {
+        $this->syncExchangeRate();
     }
 
     protected function recalcLine(int $i): void
@@ -315,14 +356,22 @@ new #[Title('Sales receipt')] class extends Component {
 
         $this->persist();
         Flux::toast(variant: 'success', text: __('Draft saved.'));
-        $this->redirectRoute('sales-receipts.edit', ['company' => $this->company->slug, 'receipt' => $this->receipt->id], navigate: true);
+        $this->redirectRoute(RecordRedirect::route('sales-receipts.edit'), ['company' => $this->company->slug, 'receipt' => $this->receipt->id], navigate: true);
     }
 
     public function post(SalesReceiptPoster $poster): void
     {
         $wasPosted = $this->receipt?->journal_entry_id !== null;
 
-        if (! $this->persist()) {
+        try {
+            // SaveSalesReceipt refuses a new rate while a deposit holds the
+            // receipt; the form shows that rate read-only, so this is a race.
+            if (! $this->persist()) {
+                return;
+            }
+        } catch (PostingValidationException $e) {
+            $this->addError('fx_rate', $e->getMessage());
+
             return;
         }
 
@@ -363,6 +412,7 @@ new #[Title('Sales receipt')] class extends Component {
             $this->contact_id = $contact->id;
             $this->contact_creating = false;
             $this->new_contact_name = '';
+            $this->syncExchangeRate();
         }
 
         $validated = $this->validate([
@@ -387,7 +437,8 @@ new #[Title('Sales receipt')] class extends Component {
             'lines.*.discount_pct' => ['nullable', 'numeric', 'between:0,100'],
             'lines.*.tax_code_id' => ['nullable', 'integer', Rule::exists('tax_codes', 'id')->where('company_id', $companyId)],
             'lines.*.secondary_tax_code_id' => ['nullable', 'integer', Rule::exists('tax_codes', 'id')->where('company_id', $companyId)],
-        ]);
+            ...$this->exchangeRateRules(),
+        ], $this->exchangeRateMessages());
 
         $this->receipt = app(SaveSalesReceipt::class)->handle([
             'contact_id' => $validated['contact_id'] ?: null,
@@ -397,6 +448,7 @@ new #[Title('Sales receipt')] class extends Component {
             'payment_method_id' => $validated['payment_method_id'] ?: null,
             'reference' => $validated['reference'] ?: null,
             'memo' => $validated['memo'] ?: null,
+            'fx_rate' => $this->exchangeRateForSave(),
             'lines' => array_map(fn (array $line): array => [
                 'item_id' => $line['item_id'] ?? null,
                 'account_id' => $line['account_id'],
@@ -553,7 +605,7 @@ new #[Title('Sales receipt')] class extends Component {
             />
 
             <flux:input wire:model="sales_receipt_no" :label="__('Sales receipt #')" required data-test="sales-receipt-no-input" />
-            <flux:input type="date" wire:model="receipt_date" :label="__('Date')" required data-test="sales-receipt-date-input" />
+            <flux:input type="date" wire:model.live="receipt_date" :label="__('Date')" required data-test="sales-receipt-date-input" />
 
             <flux:select wire:model="deposit_to_account_id" :label="__('Deposit to')" required data-test="sales-receipt-deposit-select">
                 <flux:select.option value="">{{ __('— Select —') }}</flux:select.option>
@@ -706,6 +758,18 @@ new #[Title('Sales receipt')] class extends Component {
                 <div class="flex justify-between text-base"><span class="font-semibold">{{ __('Total') }}</span><span class="font-mono font-semibold">{{ number_format($this->totals['total'] / 100, 2) }}</span></div>
             </div>
         </div>
+
+        @if ($this->exchangeRateCurrency() !== null)
+            <x-exchange-rate-field
+                :currency="$this->exchangeRateCurrency()"
+                :home="$company->currency_code"
+                :rate="$fx_rate"
+                :amount-cents="$this->totals['total']"
+                :on-file="$fxRateOnFile"
+                :fixed="$fxRateFixed"
+                :help="__('Filled in with the rate on file for the date. Type another rate to use it on this transaction only; the rates in Settings stay as they are.')"
+            />
+        @endif
 
         @error('lines') <flux:text class="text-red-600">{{ $message }}</flux:text> @enderror
 

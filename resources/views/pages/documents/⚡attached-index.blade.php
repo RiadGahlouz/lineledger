@@ -1,10 +1,13 @@
 <?php
 
+use App\Enums\PermissionAction;
+use App\Livewire\Attributes\Requires;
 use App\Models\Asset;
 use App\Models\Attachment;
 use App\Models\Bill;
 use App\Models\Company;
 use App\Models\CreditMemo;
+use App\Models\DeadlineOccurrence;
 use App\Models\DocumentFolder;
 use App\Models\Invoice;
 use App\Models\TaxReturn;
@@ -39,7 +42,7 @@ new #[Title('Attachment index')] class extends Component {
         $this->resetPage();
     }
 
-    public function editDescription(int $id): void
+    public function openDescriptionEditor(int $id): void
     {
         $attachment = Attachment::findOrFail($id);
 
@@ -49,6 +52,7 @@ new #[Title('Attachment index')] class extends Component {
         Flux::modal('attachment-description-modal')->show();
     }
 
+    #[Requires(null, PermissionAction::Modify)]
     public function saveDescription(AttachmentService $service): void
     {
         $this->validate(['editDescription' => ['nullable', 'string', 'max:500']]);
@@ -92,6 +96,7 @@ new #[Title('Attachment index')] class extends Component {
             VendorCredit::class => ['type' => __('Vendor credit'), 'label' => $model?->vendor_credit_no ?? "#{$id}", 'url' => route('vendor-credits.show', ['company' => $slug, 'vendor_credit' => $id])],
             Asset::class => ['type' => __('Fixed asset'), 'label' => $model?->name ?? "#{$id}", 'url' => route('assets.show', ['company' => $slug, 'asset' => $id])],
             TaxReturn::class => ['type' => __('Tax return'), 'label' => "#{$id}", 'url' => route('tax-returns.show', ['company' => $slug, 'tax_return' => $id])],
+            DeadlineOccurrence::class => ['type' => __('Deadline'), 'label' => $model?->deadline?->title ?? "#{$id}", 'url' => route('deadlines.index', ['company' => $slug, 'view' => 'list', 'occurrence' => $id])],
             default => ['type' => class_basename((string) $attachment->attachable_type), 'label' => $model?->display_name ?? "#{$id}", 'url' => null],
         };
     }
@@ -133,7 +138,7 @@ new #[Title('Attachment index')] class extends Component {
                             <x-attachment-link :attachment="$attachment" :company="$company" />
                         </td>
                         <td class="px-4 py-2">
-                            <button type="button" wire:click="editDescription({{ $attachment->id }})"
+                            <button type="button" wire:click="openDescriptionEditor({{ $attachment->id }})"
                                 class="group flex items-center gap-1.5 text-left hover:underline" data-test="attachment-description">
                                 @if ($attachment->description)
                                     <span class="text-muted-foreground">{{ $attachment->description }}</span>

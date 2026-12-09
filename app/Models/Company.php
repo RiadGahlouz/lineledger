@@ -12,7 +12,9 @@ use App\Enums\DentalBenefitsCode;
 use App\Enums\Industry;
 use App\Enums\JurisdictionCapability;
 use App\Enums\LegalStructure;
+use App\Enums\MoneyFormat;
 use App\Enums\OrganizationType;
+use App\Enums\PaperSize;
 use App\Enums\PeriodLockMode;
 use App\Enums\RemittanceFrequency;
 use App\Enums\Section;
@@ -35,7 +37,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -48,6 +52,7 @@ use Illuminate\Support\Facades\Storage;
  * @property string|null $inbound_email_token
  * @property bool $inbound_email_enabled
  * @property DentalBenefitsCode|null $payroll_dental_benefits_code
+ * @property Carbon|null $purge_at
  */
 #[Fillable([
     'name',
@@ -67,6 +72,8 @@ use Illuminate\Support\Facades\Storage;
     'fiscal_year_start_month',
     'timezone',
     'locale',
+    'paper_size',
+    'money_format',
     'auto_apply_customer_credits',
     'warn_duplicate_bill_no',
     'cheque_offset_x',
@@ -223,6 +230,45 @@ class Company extends Model
     }
 
     /**
+     * The addresses among $emails that belong to no member of this
+     * organization, lower-cased: who an email reaches outside it.
+     *
+     * Only a member's verified address counts as theirs. Anyone can type any
+     * address into their profile, and while REQUIRE_EMAIL_VERIFICATION=false
+     * nothing stops them using the app afterwards. Without this a member could
+     * take a customer's address and mail that customer as if it were a
+     * colleague, past the two-factor hold on customer email.
+     *
+     * @param  iterable<mixed>  $emails
+     * @return list<string>
+     */
+    public function nonMemberEmails(iterable $emails): array
+    {
+        $lowered = [];
+
+        foreach ($emails as $email) {
+            $email = mb_strtolower(trim((string) $email));
+
+            if ($email !== '') {
+                $lowered[$email] = $email;
+            }
+        }
+
+        if ($lowered === []) {
+            return [];
+        }
+
+        $members = $this->members()
+            ->whereIn(DB::raw('LOWER(users.email)'), array_values($lowered))
+            ->whereNotNull('users.email_verified_at')
+            ->pluck('users.email')
+            ->map(fn (mixed $email): string => mb_strtolower((string) $email))
+            ->all();
+
+        return array_values(array_diff($lowered, $members));
+    }
+
+    /**
      * @return BelongsToMany<User, $this>
      */
     public function members(): BelongsToMany
@@ -368,6 +414,19 @@ class Company extends Model
             && $date->lessThanOrEqualTo($this->lock_date);
     }
 
+    /**
+     * Whether this company requires two-factor authentication of the user (its
+     * owner and administrators) and they haven't turned it on. The Owner by
+     * role as well: a read-only organization leaves even the Owner view-only
+     * permissions, but they can still export its backup and delete it.
+     */
+    public function awaitsTwoFactorFrom(User $user): bool
+    {
+        return $this->require_two_factor
+            && ! $user->hasEnabledTwoFactorAuthentication()
+            && ($user->permissions($this)->requiresTwoFactor() || $user->ownsCompany($this));
+    }
+
     public function lockMode(): PeriodLockMode
     {
         return $this->lock_mode ?? PeriodLockMode::Block;
@@ -450,6 +509,15 @@ class Company extends Model
     public function getJurisdictionAttribute(): Country
     {
         return Country::tryFrom((string) $this->address_country) ?? Country::Canada;
+    }
+
+    /**
+     * The page size this organization's PDFs print on: its own choice, or its
+     * country's default (Letter in Canada and the US, A4 elsewhere).
+     */
+    public function paperSize(): PaperSize
+    {
+        return $this->paper_size ?? PaperSize::defaultFor($this->jurisdiction);
     }
 
     /**
@@ -602,12 +670,53 @@ class Company extends Model
     }
 
     /**
-     * Whether this company has opted in to AI-phrased daily insights. Default
-     * OFF: until an owner flips the switch (and the operator has enabled
-     * insights AI with an Anthropic key — see config/insights.php), narration
-     * is fully deterministic and nothing leaves the server.
+     * The organization's master switch for AI. On by default; an owner turns
+     * it off on the organization settings page. While off, nothing from this
+     * organization is sent to an AI service (daily insight wording, receipt
+     * reading, category suggestions, bank-statement import) and both MCP
+     * servers refuse it (see EnsureAiFeaturesEnabled). Each feature's own
+     * opt-in is kept and applies again once the switch is back on.
+     *
+     * A new AI feature must check this, directly or through one of the
+     * `*Enabled()` methods below.
+     */
+    public function aiFeaturesEnabled(): bool
+    {
+        return (bool) data_get($this->settings, 'ai.enabled', true);
+    }
+
+    /**
+     * Persist the organization's AI preferences, merging into the existing
+     * `settings` JSON without disturbing other keys.
+     *
+     * @param  array{enabled?: bool}  $state
+     */
+    public function setAiState(array $state): void
+    {
+        $settings = $this->settings ?? [];
+        $settings['ai'] = array_merge($settings['ai'] ?? [], $state);
+
+        $this->forceFill(['settings' => $settings])->save();
+    }
+
+    /**
+     * Whether AI-phrased daily insights are in effect for this company: it has
+     * opted in and its AI master switch is on. Default OFF: until an owner
+     * flips the switch (and the operator has enabled insights AI with an
+     * Anthropic key — see config/insights.php), narration is fully
+     * deterministic and nothing leaves the server.
      */
     public function insightsAiNarrationEnabled(): bool
+    {
+        return $this->aiFeaturesEnabled() && $this->insightsAiNarrationOptedIn();
+    }
+
+    /**
+     * The saved daily-insight choice on its own, whatever the AI master switch
+     * says. For the settings page; everything else asks
+     * {@see self::insightsAiNarrationEnabled()}.
+     */
+    public function insightsAiNarrationOptedIn(): bool
     {
         return (bool) data_get($this->settings, 'insights.ai_narration', false);
     }
@@ -655,14 +764,25 @@ class Company extends Model
     }
 
     /**
-     * Whether this company has opted in to AI receipt OCR on the document inbox.
-     * The per-company half of the doubly-opt-in gate (the operator half is
+     * Whether AI receipt OCR on the document inbox is in effect for this
+     * company: it has opted in and its AI master switch is on. The per-company
+     * half of the doubly-opt-in gate (the operator half is
      * config('inbox.ai.enabled') + an Anthropic key — see InboxServiceProvider).
      * Default OFF: until an owner flips it, inbox documents go straight to manual
      * review and nothing is ever sent to Anthropic. Mirrors
      * {@see self::insightsAiNarrationEnabled()}.
      */
     public function inboxOcrEnabled(): bool
+    {
+        return $this->aiFeaturesEnabled() && $this->inboxOcrOptedIn();
+    }
+
+    /**
+     * The saved receipt-OCR choice on its own, whatever the AI master switch
+     * says. For the settings page; everything else asks
+     * {@see self::inboxOcrEnabled()}.
+     */
+    public function inboxOcrOptedIn(): bool
     {
         return (bool) data_get($this->settings, 'inbox.ocr_enabled', false);
     }
@@ -682,12 +802,62 @@ class Company extends Model
     }
 
     /**
-     * Whether this company has opted in to agentic (write-enabled) MCP. The
+     * Whether the AI layer of bank-statement import (column mapping for an
+     * unrecognized CSV, reading a PDF the text extractor can't) is in effect
+     * for this company: it has opted in and its AI master switch is on. The
      * per-company half of the doubly-opt-in gate (the operator half is
-     * config('mcp.write_enabled') — see ProposesWrites::requireAgenticWritesEnabled()).
-     * Default OFF. Mirrors {@see self::insightsAiNarrationEnabled()}.
+     * config('banking.statement_import.ai.enabled') + an Anthropic key — see
+     * BankingServiceProvider). Default OFF: until an owner flips it, imports
+     * stay deterministic and no statement leaves the server. Mirrors
+     * {@see self::insightsAiNarrationEnabled()}.
+     */
+    public function bankImportAiEnabled(): bool
+    {
+        return $this->aiFeaturesEnabled() && $this->bankImportAiOptedIn();
+    }
+
+    /**
+     * The saved bank-import AI choice on its own, whatever the AI master
+     * switch says. For the settings page; everything else asks
+     * {@see self::bankImportAiEnabled()}.
+     */
+    public function bankImportAiOptedIn(): bool
+    {
+        return (bool) data_get($this->settings, 'banking.ai_import', false);
+    }
+
+    /**
+     * Persist the company's banking preferences, merging into the existing
+     * `settings` JSON without disturbing other keys.
+     *
+     * @param  array{ai_import?: bool}  $state
+     */
+    public function setBankingState(array $state): void
+    {
+        $settings = $this->settings ?? [];
+        $settings['banking'] = array_merge($settings['banking'] ?? [], $state);
+
+        $this->forceFill(['settings' => $settings])->save();
+    }
+
+    /**
+     * Whether agentic (write-enabled) MCP is in effect for this company: it
+     * has opted in and its AI master switch is on. The per-company half of the
+     * doubly-opt-in gate (the operator half is config('mcp.write_enabled') —
+     * see ProposesWrites::requireAgenticWritesEnabled()). Default OFF. Mirrors
+     * {@see self::insightsAiNarrationEnabled()}.
      */
     public function agenticWritesEnabled(): bool
+    {
+        return $this->aiFeaturesEnabled() && $this->agenticWritesOptedIn();
+    }
+
+    /**
+     * The saved agentic-writes choice on its own, whatever the AI master
+     * switch says. For the settings page; everything else asks
+     * {@see self::agenticWritesEnabled()}.
+     */
+    public function agenticWritesOptedIn(): bool
     {
         return (bool) data_get($this->settings, 'mcp.agentic_writes', false);
     }
@@ -702,6 +872,29 @@ class Company extends Model
     {
         $settings = $this->settings ?? [];
         $settings['mcp'] = array_merge($settings['mcp'] ?? [], $state);
+
+        $this->forceFill(['settings' => $settings])->save();
+    }
+
+    /**
+     * Whether members with the Delete permission may delete posted and voided
+     * transactions (QuickBooks Desktop's Edit › Delete), not just drafts. On
+     * by default; an owner can turn it off for void-only books, as some
+     * auditors prefer. See App\Services\Deletion\TransactionDeleter.
+     */
+    public function allowsTransactionDeletion(): bool
+    {
+        return (bool) data_get($this->settings, 'transactions.allow_delete', true);
+    }
+
+    /**
+     * Persist the delete setting, merging into the existing `settings` JSON
+     * without disturbing other keys.
+     */
+    public function setTransactionDeletionAllowed(bool $allowed): void
+    {
+        $settings = $this->settings ?? [];
+        $settings['transactions'] = array_merge($settings['transactions'] ?? [], ['allow_delete' => $allowed]);
 
         $this->forceFill(['settings' => $settings])->save();
     }
@@ -916,6 +1109,8 @@ class Company extends Model
             'setup_completed_at' => 'datetime',
             'lock_date' => 'date:Y-m-d',
             'lock_mode' => PeriodLockMode::class,
+            'paper_size' => PaperSize::class,
+            'money_format' => MoneyFormat::class,
             'fiscal_year_start_month' => 'integer',
             'document_logo_max_height' => 'integer',
             'auto_apply_customer_credits' => 'boolean',
@@ -953,6 +1148,7 @@ class Company extends Model
             'stripe_connected_at' => 'datetime',
             'stripe_disconnected_at' => 'datetime',
             'payroll_admin_enabled_at' => 'datetime',
+            'purge_at' => 'datetime',
             'inbound_email_enabled' => 'boolean',
         ];
     }

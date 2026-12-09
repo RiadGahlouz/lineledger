@@ -1,12 +1,16 @@
 <?php
 
 use App\Actions\Accounting\RecognizeDeferredContribution;
+use App\Concerns\ExportsInDocumentLanguage;
 use App\Concerns\HasCustomReportHeader;
 use App\Concerns\HasReportDateRange;
 use App\Concerns\HasReportDimensions;
 use App\Concerns\Memorizable;
 use App\Enums\AccountType;
+use App\Enums\Activity;
+use App\Enums\PermissionAction;
 use App\Exceptions\Posting\PeriodLockedException;
+use App\Livewire\Attributes\Requires;
 use Flux\Flux;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use App\Enums\ReportStatement;
@@ -29,6 +33,7 @@ use Livewire\Component;
 
 new #[Title('Statement of Operations')] class extends Component
 {
+    use ExportsInDocumentLanguage;
     use HasCustomReportHeader;
     use HasReportDateRange;
     use HasReportDimensions;
@@ -99,6 +104,7 @@ new #[Title('Statement of Operations')] class extends Component
         Flux::modal('recognize-deferred')->show();
     }
 
+    #[Requires(Activity::Journal, PermissionAction::Create)]
     public function recognizeDeferred(RecognizeDeferredContribution $action): void
     {
         $this->validate([
@@ -274,6 +280,7 @@ new #[Title('Statement of Operations')] class extends Component
         ];
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportCsv()
     {
         $r = $this->report;
@@ -350,6 +357,7 @@ new #[Title('Statement of Operations')] class extends Component
         );
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportXlsx()
     {
         return app(XlsxExporter::class)->incomeStatement(
@@ -362,18 +370,21 @@ new #[Title('Statement of Operations')] class extends Component
         );
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportPdf()
     {
-        return app(PdfExporter::class)->download('pdf.reports.income-statement', [
-            'company' => $this->company,
-            'report' => $this->report,
-            'startDate' => $this->startDate,
-            'endDate' => $this->endDate,
-            'showComparison' => $this->showComparison,
-            'comparisonNote' => $this->comparisonNote,
-            'title' => $this->effectiveTitle('Statement of Operations'),
-            'labels' => StatementLabels::for($this->company),
-        ], "statement-of-operations-{$this->startDate}-{$this->endDate}.pdf");
+        return $this->inDocumentLanguage(function () {
+            return app(PdfExporter::class)->download('pdf.reports.income-statement', [
+                'company' => $this->company,
+                'report' => $this->report,
+                'startDate' => $this->startDate,
+                'endDate' => $this->endDate,
+                'showComparison' => $this->showComparison,
+                'comparisonNote' => $this->comparisonNote,
+                'title' => $this->effectiveTitle(__('Statement of Operations')),
+                'labels' => StatementLabels::for($this->company),
+            ], "statement-of-operations-{$this->startDate}-{$this->endDate}.pdf");
+        });
     }
 }; ?>
 

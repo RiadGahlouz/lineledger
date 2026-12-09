@@ -2,9 +2,12 @@
 
 namespace App\Notifications\Sales;
 
+use App\Contracts\CustomerFacingNotification;
 use App\Models\Company;
 use App\Models\Invoice;
+use App\Models\InvoiceReminderLog;
 use App\Services\Reporting\InvoicePdfRenderer;
+use App\Support\DocumentNumbers;
 use App\Support\Locales;
 use Carbon\CarbonImmutable;
 use Illuminate\Bus\Queueable;
@@ -19,9 +22,15 @@ use Illuminate\Support\Str;
  * {@see InvoiceSharedNotification}'s company-branded delivery (platform no-reply
  * From, company Reply-To) so reminders read as the company's own.
  */
-class InvoiceReminderNotification extends Notification implements ShouldQueue
+class InvoiceReminderNotification extends Notification implements CustomerFacingNotification, ShouldQueue
 {
     use Queueable;
+
+    /**
+     * The log row that stops this tier going out twice. Not a constructor
+     * property: one queued before it existed must still unserialize.
+     */
+    public ?int $reminderLogId = null;
 
     /**
      * @param  list<string>  $cc
@@ -42,6 +51,22 @@ class InvoiceReminderNotification extends Notification implements ShouldQueue
     }
 
     /**
+     * The reminder was cancelled before it was sent (a mail limit): give the
+     * tier back, so the next run sends it.
+     */
+    public function releaseClaim(): void
+    {
+        if ($this->reminderLogId !== null) {
+            InvoiceReminderLog::withoutGlobalScopes()->whereKey($this->reminderLogId)->delete();
+        }
+    }
+
+    public function sendingCompany(): Company
+    {
+        return $this->company;
+    }
+
+    /**
      * @return array<int, string>
      */
     public function via(object $notifiable): array
@@ -58,7 +83,7 @@ class InvoiceReminderNotification extends Notification implements ShouldQueue
     {
         $companyName = $this->company->brand_name ?: $this->company->name;
         $senderName = $this->senderName ?: $companyName;
-        $amount = number_format($this->invoice->balanceCents() / 100, 2).' '.$this->company->currency_code;
+        $amount = DocumentNumbers::using($this->company, fn (): string => DocumentNumbers::number($this->invoice->balanceCents() / 100, 2)).' '.$this->company->currency_code;
         $renderer = app(InvoicePdfRenderer::class);
 
         $fromAddress = 'no-reply@'.Str::after(config('mail.from.address'), '@');

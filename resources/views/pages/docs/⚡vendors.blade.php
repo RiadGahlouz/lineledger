@@ -29,7 +29,7 @@ new #[Title('Documentation — Vendors')] class extends Component {}; ?>
         </x-docs.callout>
 
         <x-docs.callout type="note" heading="{{ __('One person edits a record at a time') }}">
-            {{ __('Every form in this area — the vendor dialog, bills, bill payments, vendor credits, and expenses — is held by whoever opens it first. Anyone else who opens the same record sees who is editing instead of the form, and actions such as posting or voiding wait until they are done. Owners and Admins can take over. See') }}
+            {{ __('Every form in this area — the vendor dialog, bills, bill payments, vendor credits, and expenses — is held by whoever opens it first. Anyone else who opens the same record sees who is editing instead of the form, and actions such as posting or voiding wait until they are done. Anyone whose role can take over edit locks (Full Access, or the Owner) can take over. See') }}
             <a class="underline" href="{{ route('docs.settings') }}" wire:navigate>{{ __('Settings → Edit locks') }}</a>
             {{ __('for the details.') }}
         </x-docs.callout>
@@ -71,7 +71,7 @@ new #[Title('Documentation — Vendors')] class extends Component {}; ?>
 
         <flux:heading size="md" class="mt-6">{{ __('Deactivate or merge a vendor') }}</flux:heading>
         <flux:text>
-            {{ __('When you stop buying from a vendor, open the row’s actions menu (the … button) and choose Deactivate instead of deleting: they disappear from selectors but their history stays intact for your reports. Toggle Show inactive on the list to find them again, and choose Activate to bring them back.') }}
+            {{ __('When you stop buying from a vendor, open the row’s actions menu (the … button) and choose Deactivate: they disappear from selectors but their history stays intact for your reports. Toggle Show inactive on the list to find them again, and choose Activate to bring them back. A vendor entered by mistake, with nothing recorded against them, can then be deleted from the same menu.') }}
         </flux:text>
         <flux:text>
             {{ __('If the same supplier was entered twice — “Office Supply Co.” and “Office Supply Company” — choose Merge… on the duplicate, pick the vendor to Merge into (only active vendors in the same currency are offered), tick I understand this cannot be undone, and select Merge. All bills, payments, and other history move to the vendor you chose, and the duplicate is deactivated and removed from the list.') }}
@@ -133,6 +133,11 @@ new #[Title('Documentation — Vendors')] class extends Component {}; ?>
             {{ __('Each line can carry up to two tax codes — handy where GST and PST (or QST) are charged separately. Every code you tick gets its own small amount field under the tax picker, labelled with the code and showing its calculated amount as the placeholder. If the supplier’s tax does not match to the penny, type the exact figure in that tax’s field — on a GST + PST line you can correct the GST, the PST, or both, each on its own. Leave a field blank to keep the calculated amount. With no tax code ticked there is nothing to correct, so no field shows.') }}
         </x-docs.callout>
 
+        <x-docs.callout type="note" heading="{{ __('In another currency') }}">
+            {{ __('When the customer or vendor is in a foreign currency, the form adds an Exchange rate box below the lines, filled in with the rate on file for the date. Type another rate, such as the one on the supplier’s invoice, to use it on this document only. See') }}
+            <a class="underline" href="{{ route('docs.multi-currency') }}" wire:navigate>{{ __('Multi-currency') }}</a>{{ __('.') }}
+        </x-docs.callout>
+
         <x-docs.callout type="note" heading="{{ __('Bill numbers and duplicate warnings') }}">
             {{ __('Two different numbers live on a bill. The Bill # is your own sequence — you can edit it, but it must be unique within the organization, and a number already in use is rejected. The Vendor reference is the supplier’s invoice number, and the app can use it to catch a bill you have likely already entered: if the chosen supplier already has a non-void bill carrying the same Vendor reference, saving opens a “Possible duplicate bill” prompt with Cancel and Save anyway. It is only a heads-up — it never blocks the save — and it stays quiet when the reference is blank or the vendor is new. The check is on by default; to turn it off, switch off “Warn if duplicate bill number is used” under Settings → Organizations.') }}
         </x-docs.callout>
@@ -146,21 +151,22 @@ new #[Title('Documentation — Vendors')] class extends Component {}; ?>
             {{ __('A posted bill shows its status — Posted, then Partial and Paid as payments land, or Void — with a link to the GL entry it created and a running Balance due. The Payments applied panel lists each payment against it. The Pay bill button records a payment; everything else is on the Actions menu:') }}
         </flux:text>
         <ul class="list-disc ps-6 space-y-1">
-            <li>{{ __('Print — opens a printable PDF copy of the bill in a new tab.') }}</li>
+            <li>{{ __('Print — opens a printable PDF copy of the bill in a new tab, on the Paper size set under Settings → Organizations.') }}</li>
             <li>{{ __('Edit — reopens the bill form. On a posted bill the button reads Save changes, and saving reposts the same journal entry in place; no new entry, no void-and-replace.') }}</li>
             <li>{{ __('Duplicate — starts a new bill for the same vendor with the same terms, memo, and lines, dated today with the next Bill #. Handy for a supplier who sends the same bill every month.') }}</li>
             <li>{{ __('Close settled balance — appears only when a journal entry has already paid down the bill’s balance in the ledger (typical after a migration). It closes the bill without posting anything new.') }}</li>
             <li>{{ __('Void — reverses the ledger entry (and any stock received) and keeps the voided bill on file.') }}</li>
+            <li>{{ __('Delete — removes the bill and its journal entry as if it was never entered; see the warning below.') }}</li>
         </ul>
 
         <x-docs.figure
             src="{{ asset('docs/screenshots/vendors/bill-show.png') }}"
-            alt="{{ __('A posted bill showing its Posted status, GL entry link, line items, balance due, and the Actions menu open with Print, Edit, Duplicate, and Void') }}"
+            alt="{{ __('A posted bill showing its Posted status, GL entry link, line items, balance due, and the Actions menu open with Print, Edit, Duplicate, Void, and Delete') }}"
             caption="{{ __('A posted bill with the Actions menu open. The “Pay bill” button records a payment against it; the GL entry link opens the journal entry it created.') }}"
         />
 
         <x-docs.callout type="warning">
-            {{ __('A posted bill should never simply be deleted — that would leave a gap in your records. To cancel a posted bill, void it: the app reverses the ledger entry (and any stock it received) and keeps the voided bill on file for your audit trail. A voided bill cannot be edited.') }}
+            {{ __('To cancel a posted bill but keep it on file, void it: the app reverses the ledger entry (and any stock it received) and keeps the voided bill for your audit trail. A voided bill cannot be edited. If it should never have been entered, delete it instead (see Deleting a transaction in the Accounting guide); a bill with payments applied has to lose those first.') }}
         </x-docs.callout>
 
         <x-docs.callout type="note">
@@ -215,7 +221,7 @@ new #[Title('Documentation — Vendors')] class extends Component {}; ?>
         />
 
         <x-docs.callout type="note">
-            {{ __('A bill payment debits Accounts Payable and credits the bank or credit-card account you paid from, and moves each applied bill from Posted to Partial or Paid. Editing a posted payment reposts the same journal entry in place; voiding it reopens the bills it paid and posts a reversing entry. A payment made by a cheque method is printable: open it and choose Print cheque from the Actions menu to render a cheque-formatted PDF for pre-printed stock. If the print sits a little off your stock, nudge it under Settings → Organizations → Cheque print alignment (Horizontal offset and Vertical offset, in points).') }}
+            {{ __('A bill payment debits Accounts Payable and credits the bank or credit-card account you paid from, and moves each applied bill from Posted to Partial or Paid. Editing a posted payment reposts the same journal entry in place; voiding it reopens the bills it paid and posts a reversing entry. A payment made by a cheque method is printable: open it and choose Print cheque from the Actions menu to render a cheque-formatted PDF for pre-printed stock. Cheques always print on letter-size voucher stock, whatever Paper size the organization uses. If the print sits a little off your stock, nudge it under Settings → Organizations → Cheque print alignment (Horizontal offset and Vertical offset, in points).') }}
         </x-docs.callout>
 
         {{-- ───────────────── Pay several suppliers at once ───────────────── --}}

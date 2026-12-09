@@ -1,5 +1,8 @@
 <?php
 
+use App\Concerns\ExportsInDocumentLanguage;
+use App\Enums\PermissionAction;
+use App\Livewire\Attributes\Requires;
 use App\Models\Bill;
 use App\Models\Cheque;
 use App\Models\Company;
@@ -16,6 +19,8 @@ use Livewire\Attributes\Url;
 use Livewire\Component;
 
 new #[Title('Sales Tax')] class extends Component {
+    use ExportsInDocumentLanguage;
+
     public Company $company;
 
     #[Url(as: 'start')]
@@ -59,13 +64,32 @@ new #[Title('Sales Tax')] class extends Component {
 
                 return [
                     'agency_id' => (int) $a->id,
-                    'agency' => $a->name,
-                    'payable_account' => optional($a->payableAccount)->code.' — '.optional($a->payableAccount)->name,
+                    'agency' => $a->label(),
+                    'payable_account' => optional($a->payableAccount)->code.' — '.$a->payableAccount?->displayName(),
                     'collected' => $row['collected'],
                     'paid' => $row['paid'],
                     'net' => $row['net'],
                 ];
             })
+            ->all();
+    }
+
+    /**
+     * Agencies on HMRC's Flat Rate Scheme for any day of the period. What they
+     * are owed is a flat percentage of turnover, not the collected-less-paid
+     * net this report shows, so the page points to the VAT Return instead.
+     *
+     * @return list<array{id: int, name: string}>
+     */
+    #[Computed]
+    public function flatRateAgencies(): array
+    {
+        return TaxAgency::query()
+            ->orderBy('name')
+            ->get()
+            ->filter(fn (TaxAgency $agency) => $agency->flatRateScheme()?->appliesWithin($this->startDate, $this->endDate) ?? false)
+            ->map(fn (TaxAgency $agency) => ['id' => (int) $agency->id, 'name' => $agency->label()])
+            ->values()
             ->all();
     }
 
@@ -129,6 +153,7 @@ new #[Title('Sales Tax')] class extends Component {
         };
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportCsv()
     {
         $rows = collect($this->rows)->map(fn ($r) => [
@@ -153,6 +178,7 @@ new #[Title('Sales Tax')] class extends Component {
         );
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportXlsx()
     {
         return app(XlsxExporter::class)->salesTax(
@@ -164,17 +190,21 @@ new #[Title('Sales Tax')] class extends Component {
         );
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportPdf()
     {
-        return app(PdfExporter::class)->download('pdf.reports.sales-tax', [
-            'company' => $this->company,
-            'rows' => $this->rows,
-            'totals' => $this->totals(),
-            'startDate' => $this->startDate,
-            'endDate' => $this->endDate,
-        ], "sales-tax-{$this->startDate}-{$this->endDate}.pdf");
+        return $this->inDocumentLanguage(function () {
+            return app(PdfExporter::class)->download('pdf.reports.sales-tax', [
+                'company' => $this->company,
+                'rows' => $this->rows,
+                'totals' => $this->totals(),
+                'startDate' => $this->startDate,
+                'endDate' => $this->endDate,
+            ], "sales-tax-{$this->startDate}-{$this->endDate}.pdf");
+        });
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportDrillCsv()
     {
         $drill = $this->drill;
@@ -197,6 +227,7 @@ new #[Title('Sales Tax')] class extends Component {
         );
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportDrillXlsx()
     {
         $drill = $this->drill;
@@ -217,24 +248,29 @@ new #[Title('Sales Tax')] class extends Component {
         );
     }
 
+    #[Requires(null, PermissionAction::Print)]
     public function exportDrillPdf()
     {
-        $drill = $this->drill;
-        if (! $drill['agency'] || ! $drill['bucket']) {
-            return null;
-        }
+        return $this->inDocumentLanguage(function () {
+            $drill = $this->drill;
+            if (! $drill['agency'] || ! $drill['bucket']) {
+                return null;
+            }
 
-        $bucketSlug = $drill['bucket'];
-        $bucketLabel = $bucketSlug === 'paid' ? 'Paid ('.$this->company->jurisdiction->inputTaxLabel().')' : 'Collected on sales';
+            $bucketSlug = $drill['bucket'];
+            $bucketLabel = $bucketSlug === 'paid'
+                ? __('Paid (:label)', ['label' => $this->company->jurisdiction->inputTaxLabel()])
+                : __('Collected on sales');
 
-        return app(PdfExporter::class)->download('pdf.reports.sales-tax-detail', [
-            'company' => $this->company,
-            'agencyName' => $drill['agency']->name,
-            'bucketLabel' => $bucketLabel,
-            'lines' => $drill['lines'],
-            'startDate' => $this->startDate,
-            'endDate' => $this->endDate,
-        ], "sales-tax-{$bucketSlug}-{$this->startDate}-{$this->endDate}.pdf");
+            return app(PdfExporter::class)->download('pdf.reports.sales-tax-detail', [
+                'company' => $this->company,
+                'agencyName' => $drill['agency']->label(),
+                'bucketLabel' => $bucketLabel,
+                'lines' => $drill['lines'],
+                'startDate' => $this->startDate,
+                'endDate' => $this->endDate,
+            ], "sales-tax-{$bucketSlug}-{$this->startDate}-{$this->endDate}.pdf");
+        });
     }
 }; ?>
 
@@ -250,13 +286,31 @@ new #[Title('Sales Tax')] class extends Component {
             <flux:dropdown align="end">
                 <flux:button variant="primary" icon="arrow-down-tray" icon:trailing="chevron-down">{{ __('Download') }}</flux:button>
                 <flux:menu>
+                    @callable($this, 'exportCsv')
                     <flux:menu.item icon="document-text" wire:click="exportCsv">{{ __('CSV') }}</flux:menu.item>
+                    @endcallable
+                    @callable($this, 'exportXlsx')
                     <flux:menu.item icon="table-cells" wire:click="exportXlsx">{{ __('Excel') }}</flux:menu.item>
+                    @endcallable
+                    @callable($this, 'exportPdf')
                     <flux:menu.item icon="document" wire:click="exportPdf">{{ __('PDF') }}</flux:menu.item>
+                    @endcallable
                 </flux:menu>
             </flux:dropdown>
         </div>
     </div>
+
+    @if ($this->flatRateAgencies !== [])
+        <flux:callout icon="information-circle" variant="secondary" class="mb-4" data-test="sales-tax-flat-rate">
+            <flux:callout.heading>{{ __('Flat Rate Scheme') }}</flux:callout.heading>
+            <flux:callout.text>
+                {{ __('This period is under the Flat Rate Scheme for :agencies. What you owe is a flat percentage of your turnover including VAT, so the net owing below is not the amount to pay — this report shows the VAT recorded in your books.', ['agencies' => implode(', ', array_column($this->flatRateAgencies, 'name'))]) }}
+                @reaches('reports.vat-return')
+                <flux:link :href="route('reports.vat-return', ['company' => $company, 'agency' => $this->flatRateAgencies[0]['id'], 'start' => $startDate, 'end' => $endDate])" wire:navigate data-test="sales-tax-flat-rate-link">{{ __('See the VAT Return for the figure to pay.') }}</flux:link>
+                @endreaches
+            </flux:callout.text>
+        </flux:callout>
+    @endif
 
     <div class="overflow-x-auto rounded-lg border border-border">
         <table class="w-full text-sm">
@@ -388,9 +442,15 @@ new #[Title('Sales Tax')] class extends Component {
                 <flux:dropdown align="start">
                     <flux:button size="sm" variant="filled" icon="arrow-down-tray" icon:trailing="chevron-down">{{ __('Download') }}</flux:button>
                     <flux:menu>
+                        @callable($this, 'exportDrillCsv')
                         <flux:menu.item icon="document-text" wire:click="exportDrillCsv">{{ __('CSV') }}</flux:menu.item>
+                        @endcallable
+                        @callable($this, 'exportDrillXlsx')
                         <flux:menu.item icon="table-cells" wire:click="exportDrillXlsx">{{ __('Excel') }}</flux:menu.item>
+                        @endcallable
+                        @callable($this, 'exportDrillPdf')
                         <flux:menu.item icon="document" wire:click="exportDrillPdf">{{ __('PDF') }}</flux:menu.item>
+                        @endcallable
                     </flux:menu>
                 </flux:dropdown>
                 <flux:modal.close>

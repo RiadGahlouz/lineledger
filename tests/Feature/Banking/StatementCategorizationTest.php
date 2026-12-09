@@ -121,11 +121,9 @@ it('falls back to AI for an unseen merchant when the gate is on, batching only t
     config()->set('services.anthropic.key', 'test-key');
     $this->company->setInboxState(['ocr_enabled' => true]);
 
-    Http::fake(['*/v1/messages' => Http::response(['content' => [[
-        'type' => 'tool_use',
-        'name' => 'classify_transactions',
-        'input' => ['classifications' => [['index' => 0, 'account_code' => $this->expenseB->code]]],
-    ]]], 200)]);
+    Http::fake(['*/v1/messages' => Http::response(fakeClaudeJsonResponse(
+        ['classifications' => [['index' => 0, 'account_code' => $this->expenseB->code]]],
+    ), 200)]);
 
     seedCreatedHistory($this->bank, 'TIM HORTONS', $this->expenseA->id);
 
@@ -152,6 +150,22 @@ it('does not call AI when the company toggle is off', function () {
     config()->set('inbox.ai.driver', 'http');
     config()->set('services.anthropic.key', 'test-key');
     // company inbox toggle left OFF
+
+    Http::fake();
+
+    $import = stageCsvImport($this->bank, twoLineCsv());
+    app(StatementImportProcessor::class)->process($import);
+
+    expect(lineLike($import, 'new merchant')->suggested_account_id)->toBeNull();
+    Http::assertNothingSent();
+});
+
+it('does not call AI for an opted-in company while its AI features are off', function () {
+    config()->set('inbox.ai.enabled', true);
+    config()->set('inbox.ai.driver', 'http');
+    config()->set('services.anthropic.key', 'test-key');
+    $this->company->setInboxState(['ocr_enabled' => true]);
+    $this->company->setAiState(['enabled' => false]);
 
     Http::fake();
 

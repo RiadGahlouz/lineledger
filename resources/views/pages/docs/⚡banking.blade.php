@@ -76,7 +76,7 @@ new #[Title('Documentation — Banking')] class extends Component {}; ?>
         />
 
         <x-docs.callout type="note" heading="{{ __('Your statement stays on your server by default') }}">
-            {{ __('Out of the box the importer is fully deterministic — it reads and matches your statement on your own server, and nothing leaves it. The person who runs your server can turn on an optional AI assist for statement import, and then parts of your statement go to the AI service. For a CSV or Excel file the app cannot map on its own, only the column headings and a small sample of rows (15 by default) are sent, to work out which column is which; the file itself is still read on your server, and if the AI service is briefly unreachable you simply map the columns by hand. For a PDF your server cannot read — secured, scanned, or in a layout it does not recognise — the whole PDF is sent, so the AI can pull out every transaction. The AI category guess on the review screen has its own switches: it runs only when the server’s receipt-reading AI is on and your organization has turned on Read receipts automatically under Settings → Inbox email (see') }}
+            {{ __('Out of the box the importer is fully deterministic — it reads and matches your statement on your own server, and nothing leaves it. The person who runs your server can offer an optional AI assist for statement import; once your organization turns on Use AI to read bank statements on its edit page, parts of your statement go to the AI service. For a CSV or Excel file the app cannot map on its own, only the column headings and a small sample of rows (15 by default) are sent, to work out which column is which; the file itself is still read on your server, and if the AI service is briefly unreachable you simply map the columns by hand. For a PDF your server cannot read — secured, scanned, or in a layout it does not recognise — the whole PDF is sent, so the AI can pull out every transaction. The AI category guess on the review screen has its own switches: it runs only when the server’s receipt-reading AI is on and your organization has turned on Read receipts automatically under Settings → Inbox email (see') }}
             <a class="underline" href="{{ route('docs.inbox') }}" wire:navigate>{{ __('Inbox') }}</a>{{ __('). It sends the description of every new line that your bank rules and history left without a category, along with your account codes and names, and marks each pick “Suggested by AI — please confirm.”') }}
         </x-docs.callout>
 
@@ -164,7 +164,7 @@ new #[Title('Documentation — Banking')] class extends Component {}; ?>
         {{-- ───────────────────────── Reconcile ───────────────────────── --}}
         <flux:heading size="lg" class="mt-8">{{ __('Reconcile an account') }}</flux:heading>
         <flux:text>
-            {{ __('Reconciling proves your records match the bank. You enter the statement’s ending balance and tick off every transaction the bank cleared; when the two agree, you complete the reconciliation and that period is confirmed. Past reconciliations stay listed on the Reconcile screen — open one to see exactly which lines were cleared and to download that list as CSV, Excel, or PDF.') }}
+            {{ __('Reconciling proves your records match the bank. You enter the statement’s ending balance and tick off every transaction the bank cleared; when the two agree, you complete the reconciliation and that period is confirmed. Past reconciliations stay listed on the Reconcile screen — open one to see exactly which lines were cleared and to download that list as CSV, Excel, or PDF. The PDF, like every report PDF, prints on the organization’s paper size and in its document language (Settings → Organizations).') }}
         </flux:text>
 
         <p><strong>{{ __('To reconcile an account:') }}</strong></p>
@@ -289,6 +289,11 @@ new #[Title('Documentation — Banking')] class extends Component {}; ?>
             <li>{{ __('The bank account you pick is remembered — the next cheque, deposit, register or reconciliation you open starts on that same account.') }}</li>
         </ol>
 
+        <x-docs.callout type="note" heading="{{ __('In another currency') }}">
+            {{ __('A cheque drawn on a bank account in a foreign currency has an Exchange rate box below the lines, filled in with the rate on file for the date. Type another rate, such as the one on your bank statement, to use it on this cheque only. See') }}
+            <a class="underline" href="{{ route('docs.multi-currency') }}" wire:navigate>{{ __('Multi-currency') }}</a>{{ __('.') }}
+        </x-docs.callout>
+
         <x-docs.figure
             src="{{ asset('docs/screenshots/banking/cheque-create.png') }}"
             alt="{{ __('The Write cheque form with Bank account, Cheque #, Date, the Pay to the order of payee picker, the payee’s address folded to a one-line summary with a Show button, a Memo, and expense lines with Account, Description, Amount, and Tax cells') }}"
@@ -344,7 +349,7 @@ new #[Title('Documentation — Banking')] class extends Component {}; ?>
         </x-docs.callout>
 
         <x-docs.callout type="note" heading="{{ __('One person edits a record at a time') }}">
-            {{ __('If a teammate already has a cheque, deposit, transfer, or bank rule open for editing, you see who is editing instead of the form, and actions such as voiding or posting wait until they are done. Owners and Admins can take over. See') }}
+            {{ __('If a teammate already has a cheque, deposit, transfer, or bank rule open for editing, you see who is editing instead of the form, and actions such as voiding or posting wait until they are done. Anyone whose role can take over edit locks (Full Access, or the Owner) can take over. See') }}
             <a class="underline" href="{{ route('docs.settings') }}" wire:navigate>{{ __('Settings → Edit locks') }}</a>
             {{ __('for how a lock is held and released.') }}
         </x-docs.callout>
@@ -358,7 +363,7 @@ new #[Title('Documentation — Banking')] class extends Component {}; ?>
 
         <x-docs.figure
             src="{{ asset('docs/screenshots/banking/cheque-duplicate.png') }}"
-            alt="{{ __('A posted cheque with its Actions menu open showing Print cheque, Duplicate, and Void') }}"
+            alt="{{ __('A posted cheque with its Actions menu open showing Print cheque, Duplicate, Void, and Delete') }}"
             caption="{{ __('The Actions menu on a cheque. Duplicate opens a fresh draft with everything but the date and number copied — the usual way to re-issue a voided cheque.') }}"
         />
 
@@ -388,6 +393,11 @@ new #[Title('Documentation — Banking')] class extends Component {}; ?>
             <li>{{ __('A card refund to a customer shows in the receipts list as a negative amount and nets out of the deposit. When refunds outweigh the receipts — or a refund settles on a day with no card sales — the deposit total is negative: it posts as money out of the bank and lists with the payments when you reconcile, matching the card processor’s debit.') }}</li>
             <li>{{ __('Check the Deposit total, then select Save & post — or Save draft to post it later.') }}</li>
         </ol>
+
+        <x-docs.callout type="note" heading="{{ __('In another currency') }}">
+            {{ __('A deposit to a bank account in a foreign currency has an Exchange rate box below the lines, filled in with the rate on file for the date. Type another rate, such as the one on your bank statement, to use it on this deposit only. See') }}
+            <a class="underline" href="{{ route('docs.multi-currency') }}" wire:navigate>{{ __('Multi-currency') }}</a>{{ __('.') }}
+        </x-docs.callout>
 
         <x-docs.figure
             src="{{ asset('docs/screenshots/banking/deposit-create.png') }}"
@@ -438,7 +448,7 @@ new #[Title('Documentation — Banking')] class extends Component {}; ?>
 
         <x-docs.figure
             src="{{ asset('docs/screenshots/banking/deposit-duplicate.png') }}"
-            alt="{{ __('A posted deposit page showing its lines and the Edit, Duplicate, and Void buttons in the header') }}"
+            alt="{{ __('A posted deposit page showing its lines and the Edit, Duplicate, Void, and Delete buttons in the header') }}"
             caption="{{ __('A posted deposit. Edit reposts it in place, Duplicate opens a new form that skips the original receipt lines so you pick fresh ones, and Void posts a reversing entry and releases the receipts.') }}"
         />
 
