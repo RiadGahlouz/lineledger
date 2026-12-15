@@ -15,9 +15,9 @@ use App\Exceptions\Posting\PeriodLockedException;
 use App\Livewire\Attributes\Requires;
 use App\Livewire\Attributes\RequiresSave;
 use App\Livewire\Concerns\HoldsEditLock;
+use App\Livewire\Concerns\RemembersGridColumns;
 use App\Models\Account;
 use App\Models\Company;
-use App\Models\GridPreference;
 use App\Models\TaxCode;
 use App\Rules\MoneyString;
 use App\Rules\ValidAccountParent;
@@ -25,6 +25,7 @@ use App\Services\Migration\Importers\ChartOfAccountsImporter;
 use App\Services\Reporting\ReportCalculator;
 use App\Support\Gifi\GifiCatalog;
 use App\Support\Money;
+use App\Support\Tax\BusinessUseShare;
 use App\Support\Access\CurrentViewer;
 use Flux\Flux;
 use Illuminate\Support\Facades\DB;
@@ -46,6 +47,7 @@ new #[Title('Chart of Accounts')] class extends Component {
     }
 
     use HoldsEditLock;
+    use RemembersGridColumns;
     use WithFileUploads;
 
     /** Toggleable grid columns, in display order. Code + Name are always shown. */
@@ -74,7 +76,20 @@ new #[Title('Chart of Accounts')] class extends Component {
 
     public ?string $form_gifi_code = null;
 
-    public ?int $form_default_tax_code_id = null;
+    /**
+     * Up to two default taxes (e.g. GST and QST): the first is stored as the
+     * account's primary default, the second as its secondary; both prefill a
+     * line when the account is picked on it.
+     *
+     * @var array<int, int>
+     */
+    public array $form_default_tax_code_ids = [];
+
+    /**
+     * Business use % of an Expense account (mixed-use costs), shown while the
+     * company tracks business use. Blank means 100%.
+     */
+    public string $form_business_use_percent = '';
 
     public ?string $form_currency_code = null;
 
@@ -87,9 +102,6 @@ new #[Title('Chart of Accounts')] class extends Component {
     public string $form_opening_balance = '';
 
     public string $form_opening_balance_as_of = '';
-
-    /** @var array<int, string> */
-    public array $visibleColumns = ['subtype', 'balance'];
 
     /** Locked: only openMerge() sets it, after checking the record is this organization's. */
     #[Locked]
@@ -115,37 +127,22 @@ new #[Title('Chart of Accounts')] class extends Component {
     {
         $this->company = $company;
 
-        // Restore this user's saved column choices (per user + company); no
-        // row means the defaults apply. Unknown values are dropped so a stale
-        // row can never render a column the page no longer offers.
-        $saved = auth()->id()
-            ? GridPreference::withoutGlobalScopes()
-                ->where('company_id', $company->id)
-                ->where('user_id', auth()->id())
-                ->where('grid_key', 'chart_of_accounts')
-                ->value('visible_columns')
-            : null;
-
-        if (is_array($saved)) {
-            $this->visibleColumns = array_values(array_intersect(self::GRID_COLUMNS, $saved));
-        }
+        $this->restoreGridColumns();
     }
 
-    public function updatedVisibleColumns(): void
+    protected function gridKey(): string
     {
-        $this->visibleColumns = array_values(array_intersect(self::GRID_COLUMNS, $this->visibleColumns));
+        return 'chart_of_accounts';
+    }
 
-        if (auth()->id() === null) {
-            return;
-        }
+    protected function gridColumns(): array
+    {
+        return self::GRID_COLUMNS;
+    }
 
-        GridPreference::withoutGlobalScopes()->updateOrCreate([
-            'company_id' => $this->company->id,
-            'user_id' => auth()->id(),
-            'grid_key' => 'chart_of_accounts',
-        ], [
-            'visible_columns' => $this->visibleColumns,
-        ]);
+    protected function defaultGridColumns(): array
+    {
+        return ['subtype', 'balance'];
     }
 
     public function openCreate(): void
@@ -173,7 +170,8 @@ new #[Title('Chart of Accounts')] class extends Component {
         $this->form_description = $account->description ?? '';
         $this->form_cash_flow_activity = $account->cash_flow_activity?->value;
         $this->form_gifi_code = $account->gifi_code;
-        $this->form_default_tax_code_id = $account->default_tax_code_id;
+        $this->form_default_tax_code_ids = array_values(array_filter([$account->default_tax_code_id, $account->default_secondary_tax_code_id]));
+        $this->form_business_use_percent = $account->business_use_percent !== null ? BusinessUseShare::label($account->business_use_percent) : '';
         $this->form_currency_code = $account->currency_code;
         $this->form_is_active = $account->is_active;
         $this->form_use_in_transfers = (bool) $account->use_in_transfers;
@@ -202,7 +200,12 @@ new #[Title('Chart of Accounts')] class extends Component {
 
         // The default tax code only applies to Income / Expense accounts.
         if (! in_array($type, [AccountType::Income, AccountType::Expense], true)) {
-            $this->form_default_tax_code_id = null;
+            $this->form_default_tax_code_ids = [];
+        }
+
+        // Business use only applies to Expense accounts.
+        if ($type !== AccountType::Expense) {
+            $this->form_business_use_percent = '';
         }
     }
 
@@ -237,10 +240,12 @@ new #[Title('Chart of Accounts')] class extends Component {
             'form_description' => ['nullable', 'string'],
             'form_cash_flow_activity' => ['nullable', Rule::enum(CashFlowActivity::class)],
             'form_gifi_code' => ['nullable', Rule::in(GifiCatalog::codes())],
-            'form_default_tax_code_id' => [
-                'nullable', 'integer',
+            'form_default_tax_code_ids' => ['array', 'max:2'],
+            'form_default_tax_code_ids.*' => [
+                'integer', 'distinct',
                 Rule::exists('tax_codes', 'id')->where('company_id', $this->company->id),
             ],
+            'form_business_use_percent' => ['nullable', 'numeric', 'gt:0', 'max:100'],
             'form_currency_code' => ['nullable', 'string', Rule::in($this->currencyOptions->all())],
             'form_is_active' => ['boolean'],
             'form_use_in_transfers' => ['boolean'],
@@ -262,10 +267,16 @@ new #[Title('Chart of Accounts')] class extends Component {
             ? (Money::tryFromString((string) $validated['form_opening_balance'])?->cents ?? 0)
             : 0;
 
+        // Default taxes only apply to Income / Expense accounts: the first pick is
+        // the primary, the second the secondary (e.g. GST then QST).
+        $taxCodeIds = $this->showDefaultTaxCodeField
+            ? array_values(array_unique(array_filter(array_map('intval', $validated['form_default_tax_code_ids'] ?? []))))
+            : [];
+
         try {
             // One transaction: if the opening-balance post is rejected (locked
             // period, missing OBE account), the account creation rolls back too.
-            DB::transaction(function () use ($validated, $editing, $openingCents): void {
+            DB::transaction(function () use ($validated, $editing, $openingCents, $taxCodeIds): void {
                 $account = app(SaveAccount::class)->handle([
                     'code' => $validated['form_code'],
                     'name' => $validated['form_name'],
@@ -273,10 +284,11 @@ new #[Title('Chart of Accounts')] class extends Component {
                     'parent_id' => $validated['form_parent_id'] ?: null,
                     'description' => $validated['form_description'] ?: null,
                     'cash_flow_activity' => $validated['form_cash_flow_activity'] ?: null,
-                    // The default tax code only applies to Income / Expense accounts.
-                    'default_tax_code_id' => $this->showDefaultTaxCodeField
-                        ? ($validated['form_default_tax_code_id'] ?: null)
-                        : null,
+                    'default_tax_code_id' => $taxCodeIds[0] ?? null,
+                    'default_secondary_tax_code_id' => $taxCodeIds[1] ?? null,
+                    // Sent only while the field shows, so switching business use
+                    // off in settings never clears a percent on save.
+                    ...($this->showBusinessUseField ? ['business_use_percent' => ($validated['form_business_use_percent'] ?? '') !== '' ? $validated['form_business_use_percent'] : null] : []),
                     ...($this->company->supports(JurisdictionCapability::GifiCodeMapping) ? ['gifi_code' => $validated['form_gifi_code'] ?: null] : []),
                     ...($this->company->isMulticurrencyEnabled() ? ['currency_code' => $validated['form_currency_code'] ?: null] : []),
                     'is_active' => $validated['form_is_active'],
@@ -744,6 +756,17 @@ new #[Title('Chart of Accounts')] class extends Component {
     }
 
     /**
+     * The Business use % field shows for Expense accounts while the company
+     * tracks business use of mixed-use expenses.
+     */
+    #[Computed]
+    public function showBusinessUseField(): bool
+    {
+        return $this->company->tracksBusinessUse()
+            && AccountSubtype::tryFrom($this->form_subtype)?->type() === AccountType::Expense;
+    }
+
+    /**
      * The default tax code select only shows for Income / Expense accounts.
      */
     #[Computed]
@@ -926,7 +949,7 @@ new #[Title('Chart of Accounts')] class extends Component {
         $this->reset([
             'form_code', 'form_name', 'form_subtype',
             'form_parent_id', 'form_description', 'form_cash_flow_activity',
-            'form_gifi_code', 'form_default_tax_code_id', 'form_currency_code',
+            'form_gifi_code', 'form_default_tax_code_ids', 'form_business_use_percent', 'form_currency_code',
             'form_is_active', 'form_use_in_transfers', 'form_use_for_expenses', 'editingId',
             'form_opening_balance', 'form_opening_balance_as_of',
         ]);
@@ -1057,12 +1080,15 @@ new #[Title('Chart of Accounts')] class extends Component {
                                         @if ($depth > 0)
                                             <span class="me-1 text-muted-foreground" aria-hidden="true">&rsaquo;</span>
                                         @endif
-                                        <a href="{{ $ledgerUrl }}" wire:navigate class="hover:underline" title="{{ __('View ledger') }}">{{ $account->displayName() }}</a>
+                                        <a href="{{ $ledgerUrl }}" wire:navigate class="hover:underline" title="{{ filled($account->description) ? $account->description : __('View ledger') }}" data-test="account-name-link">{{ $account->displayName() }}</a>
                                         @if ($account->is_system)
                                             <flux:badge color="zinc" size="sm" class="ms-2">{{ __('System') }}</flux:badge>
                                         @endif
                                         @if ($company->mapsGifiCodes() && $account->gifi_code)
                                             <flux:badge color="sky" size="sm" class="ms-2" title="{{ __('GIFI line') }}">{{ __('GIFI') }} {{ $account->gifi_code }}</flux:badge>
+                                        @endif
+                                        @if ($account->business_use_percent !== null && $company->tracksBusinessUse())
+                                            <flux:badge color="amber" size="sm" class="ms-2" title="{{ __('Business use %') }}" data-test="account-business-use-badge">{{ __(':percent% business', ['percent' => BusinessUseShare::label($account->business_use_percent)]) }}</flux:badge>
                                         @endif
                                     </td>
                                     @if ($showSubtypeColumn)
@@ -1197,17 +1223,42 @@ new #[Title('Chart of Accounts')] class extends Component {
             @endif
 
             @if ($this->showDefaultTaxCodeField)
-                <flux:select
-                    wire:model="form_default_tax_code_id"
-                    :label="__('Default tax code')"
-                    :description="__('Pre-selected tax code for transaction lines posting to this account.')"
-                    data-test="account-default-tax-code-select"
-                >
-                    <flux:select.option value="">{{ __('— None —') }}</flux:select.option>
-                    @foreach ($this->taxCodeOptions as $taxCode)
-                        <flux:select.option :value="$taxCode->id">{{ $taxCode->label() }} — {{ $taxCode->displayName() }}</flux:select.option>
-                    @endforeach
-                </flux:select>
+                <flux:field>
+                    <flux:label>{{ __('Default tax codes') }}</flux:label>
+                    <flux:dropdown>
+                        <flux:button
+                            variant="outline"
+                            icon:trailing="chevron-down"
+                            class="w-full justify-between font-normal"
+                            data-test="account-default-tax-code-select"
+                        >
+                            <span class="truncate">{{ $this->taxCodeOptions->whereIn('id', $form_default_tax_code_ids)->map->label()->implode(', ') ?: __('— None —') }}</span>
+                        </flux:button>
+                        <flux:menu>
+                            <flux:menu.checkbox.group wire:model.live="form_default_tax_code_ids">
+                                @foreach ($this->taxCodeOptions as $taxCode)
+                                    <flux:menu.checkbox value="{{ $taxCode->id }}" :disabled="count($form_default_tax_code_ids) === 2 && ! in_array($taxCode->id, $form_default_tax_code_ids)" keep-open>{{ $taxCode->label() }} — {{ $taxCode->displayName() }}</flux:menu.checkbox>
+                                @endforeach
+                            </flux:menu.checkbox.group>
+                        </flux:menu>
+                    </flux:dropdown>
+                    <flux:description>{{ __('Pre-selected on transaction lines posting to this account. Pick up to two (e.g. GST and QST) — each is applied separately on the line.') }}</flux:description>
+                    <flux:error name="form_default_tax_code_ids" />
+                </flux:field>
+            @endif
+
+            @if ($this->showBusinessUseField)
+                <flux:input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    max="100"
+                    wire:model="form_business_use_percent"
+                    :label="__('Business use %')"
+                    :description="__('For a mixed-use cost, such as a home phone used 60% for work. Lines posting here book only this share of the receipt, and claim only this share of its sales tax. Blank means 100%.')"
+                    placeholder="100"
+                    data-test="account-business-use-input"
+                />
             @endif
 
             @if ($this->showCurrencyField)

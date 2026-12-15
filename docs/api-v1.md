@@ -6,7 +6,7 @@ drive documents through the general ledger.
 
 > **Two documents, one API.** This guide is the narrative — auth, conventions,
 > lifecycle, and worked examples. The complete per-endpoint reference is the
-> machine-readable OpenAPI 3.1 spec (version `1.5.4`), served **unauthenticated** at
+> machine-readable OpenAPI 3.1 spec (version `1.5.6`), served **unauthenticated** at
 > **`GET /api/v1/openapi.json`** (source: `resources/api/openapi.yaml`). It covers
 > every resource in [§3](#3-the-resource-map). Point your client generator at that;
 > read this to understand how the API behaves.
@@ -406,6 +406,21 @@ Four more cheque rules, enforced by the same code path the web form uses:
   the cheque's `amount_cents` includes no tax for that line. Nothing warns you — read
   the response back if you rely on the tax.
 - **`cheque_no` is required and may repeat.** See [§2.2](#22-document-numbers).
+
+### Business use (mixed-use expenses)
+
+A bill, reimbursement or cheque line coded to an **Expense** account may carry
+`business_use_percent` (above 0, at most 100), for a cost that is only partly
+business, such as a home phone used 60% for work. Send the figures as they appear
+on the receipt (the amount, or quantity × price). The line keeps that pre-tax
+amount as `full_amount_cents` and books only the share: its `amount_cents` (cheques)
+or `line_subtotal_cents` (bills), each tax, and so the input tax credit and the
+amount paid or owed are all that share. The personal share is not booked
+anywhere. A percent on any other kind of account, or on a bill line for an
+inventory item, is a `422`. Omit it, or send `null` or `100`, and the line is
+wholly business. Accounts expose and accept a default `business_use_percent`; the
+web app pre-fills it on lines, but the API never applies it for you, so send it on
+each line that needs it.
 
 Three consequences worth designing around:
 
@@ -860,7 +875,7 @@ When validating `*_id` fields you'll see referenced in payloads:
 | Field | Table | Where it comes from |
 |---|---|---|
 | `account_id`, `default_income_account_id`, `deposit_to_account_id` | `accounts` | Chart of Accounts. Seeded per-company at creation. Manageable under **Accounts**, or via `/api/v1/accounts`. To read the ids off the web UI, enable **Columns → Account ID (API)** on the Accounts page; the MCP `chart-of-accounts-tool` reports the same id as `API id`. |
-| `tax_code_id`, `default_tax_code_id` | `tax_codes` | Seeded per-company. **Settings → Lists → Tax codes**, or `/api/v1/tax-codes`. The MCP `tax-codes-tool` reports the id as `API id`. |
+| `tax_code_id`, `default_tax_code_id`, `default_secondary_tax_code_id` | `tax_codes` | Seeded per-company. **Settings → Lists → Tax codes**, or `/api/v1/tax-codes`. The MCP `tax-codes-tool` reports the id as `API id`. |
 | `terms_id`, `default_terms_id` | `payment_terms` | **Settings → Lists → Payment terms**, or `/api/v1/payment-terms`. |
 | `item_id` | `items` | **Settings → Lists → Items**, or `/api/v1/items`. The MCP `items-catalog-tool` reports the id as `API id`. |
 | `payment_method_id` | `payment_methods` | **Settings → Lists → Payment methods**, or `/api/v1/payment-methods`. The MCP `payment-methods-tool` reports the id as `API id`. |

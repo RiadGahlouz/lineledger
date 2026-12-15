@@ -7,8 +7,207 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Filters, columns and downloads on the Journal Entries list.** Narrow the journal by
+  period or your own start and end dates, account, type (what created the entry), who
+  posted it and status. Each filter in use shows as a tag you can remove, and filters and
+  sorting stay in the address, so a view can be bookmarked. **Columns** adds the name,
+  accounts, posted date and who voided an entry and when, and is remembered per user and
+  organization. **Show lines** lists each entry's accounts with debits and credits, like
+  the General Ledger. **Download** saves every matching entry as CSV or Excel, for members
+  who may print. Members who can't open pay runs still see payroll entries as "Payroll",
+  with no accounts or lines.
+
+### Changed
+
+- **Account descriptions on hover in the Chart of Accounts.** Hovering over an account's
+  name shows its description, or "View ledger" when it has none. Clicking the name still
+  opens the ledger.
+
+## [1.5.6] - 2026-12-14
+
+**Highlights.** Global search finds documents by amount, date, account, contact and
+line description, and covers every kind of document. Mixed-use expenses can book only
+their business share, with GST/HST and QST input tax credits prorated. A statement
+import can be undone, a fixed asset takes the depreciation already recorded before it
+was added, and credit card CSV imports ask how the file signs charges. Invoice and
+statement emails now go out From the configured address, so SMTP logins stop refusing
+them, and the Opening balances fixed-asset and inventory imports no longer fail. Two
+migrations, no backfills, and one new optional setting, `MAIL_NO_REPLY_ADDRESS`. See
+`UPGRADING.md`.
+
+### Added
+
+- **Global search finds amounts, dates and more.** The ⌘K search box now finds a
+  document by its amount (`4405.44`, `$4,405.44`, or `4405` for anything in that
+  dollar), including a line's amount, and by its date (`2026-10-27`, or `2026-10`
+  for the month). Several words must all match, so `fortis 2026-10` finds Fortis's
+  October cheques. It also searches the bank or payment account, the linked
+  contact, references and line descriptions, and now covers expenses, sales
+  receipts, estimates, sales orders, purchase orders, vendor credits, transfers and
+  payroll cheques. Each row shows the date, who it is for, the bank account or memo,
+  a translated status and the amount. A document's number or an exact amount comes
+  up as a **Best match** on top; ↑/↓ and Enter move through and open results; and
+  **View all** opens the list page filtered the same way, since the list pages'
+  own search boxes now search the same fields. A journal entry that a document
+  posted only matches on its entry number, so it no longer repeats the document.
+
+- **Business use of mixed-use expenses.** For a cost that is only partly business,
+  such as a home phone used 60% for work. Switch on **Business use of expenses** in
+  the organization's Features, then give an Expense account a **Business use %** in
+  the Chart of Accounts. Expenses, bills, cheques and employee reimbursements then
+  fill in that percent on the line; you can change it per line. The line keeps the
+  full receipt but books only the business share, of the amount and of each tax, so
+  GST/HST and QST input tax credits are prorated too. The personal share is not
+  booked. The document, its print and the journal memo show the split. The API takes
+  and returns `business_use_percent` on accounts and on bill and cheque lines.
+- **Undo a statement import.** **Banking → Import statement** lists an account's
+  imported statements with **Undo import**. Undoing one deletes every transaction it
+  added (journal entries, expenses, bill payments, transfers; each leaves its usual
+  deleted-transaction record), unticks its matches to transactions already in the
+  books, and removes the import so the same file can be imported again. It refuses,
+  and says why, while any of those transactions can't be deleted, falls in a closed
+  period, or sits on a completed reconciliation.
+- **Depreciation already recorded on a fixed asset.** The asset form takes the
+  depreciation already in the books before the asset was added (carried over from
+  another system, or the whole cost when it was expensed on purchase), and the API
+  takes it as `prior_depreciation_cents`. It covers the schedule's earliest months,
+  so automatic depreciation never books it again, and the Depreciation card counts it
+  in **Accumulated depreciation** and **Net book value**. Nothing is posted. The
+  fixed-asset CSV import fills it from `accumulated_depreciation_to_date`.
+
+### Changed
+
+- **Credit card CSV imports ask how the file signs charges.** A card statement with
+  one amount column now stops at the mapping step with the columns already filled in
+  and asks whether charges are positive (AMEX and most card exports) or negative,
+  pre-choosing the answer from the file and remembering it for that layout. Before,
+  such files were taken as positive-for-money-in, so every AMEX charge was booked as
+  a payment.
+- **A fixed asset's schedule says when it is only a projection.** With automatic
+  depreciation off, its months show **Projected** rather than **Pending**, and months
+  covered by depreciation already recorded show **Recorded before**.
+
 ### Fixed
 
+- **Invoice and statement emails now arrive through SMTP set up at Admin → Email.**
+  Mail sent in an organization's name (invoices, statements, payment reminders,
+  report emails, pay-portal messages) went out From a made-up `no-reply@` on the
+  configured domain. Most SMTP logins own a single mailbox and refused or silently
+  dropped those messages in the queue worker, while the test email, sent from the
+  configured address, arrived. That mail now comes From the configured address, still
+  under the organization's name with Reply-To pointing at it. **Operators sending
+  through Resend or SES who want the old no-reply From set `MAIL_NO_REPLY_ADDRESS`**
+  (for example `no-reply@books.example.com`).
+- **Sending an invoice or statement no longer says "sent" when it was only queued.**
+  The message reads **queued for delivery**, and **Admin → Email** gains **Send a test
+  through the queue** (the way an invoice goes out), a warning when queued email is
+  waiting with no queue worker running, and a list of emails that failed in the last
+  24 hours with the mail server's error.
+- **The fixed-asset and inventory CSV imports in Opening balances no longer fail with
+  a server error.** Their preview rows lacked what the import dialog shows, so every
+  preview crashed. A file saved by Excel as CSV UTF-8 (with a byte-order mark) also
+  read its first column as missing, and a file missing a required column now shows
+  that as an error in the dialog.
+
+## [1.5.5] - 2026-12-13
+
+**Highlights.** An Income or Expense account can carry two default tax codes (GST and
+QST in Quebec), invoices can be numbered with a fixed suffix such as the year, sales
+documents gain a **Contract signed with** field and a choice of where registration
+numbers print, and a paid foreign-currency invoice prints the home-currency total it
+was recorded at. Dismissed Inbox items can be restored or deleted with their files,
+invited people join their organization instead of being asked to set one up, and
+date fields stop taking six-digit years. Laravel 13.46 and the other dependency
+updates fix new security advisories. Three migrations, no backfills and no new app
+settings. See `UPGRADING.md`.
+
+### Added
+
+- **Invoices can be numbered with a fixed suffix** (#376). **Settings → Invoices →
+  Numbering** offers **Counter with a fixed suffix**: new invoices get a counter
+  followed by text the organization sets, such as the year (876/026). Changing the
+  suffix to /027 continues the counter (877/027) instead of restarting it, and
+  invoices already issued keep their numbers. The invoice form, the API, the MCP
+  tools and recurring invoices all number this way; a deleted number is never reused,
+  and numbers in other formats are ignored. With no suffix set, the default,
+  numbering is unchanged.
+- **Choose where registration numbers print** (#379). **Settings → Invoices → Tax &
+  footer** has **Where registration numbers print**: **At the bottom of the page**,
+  as before and still the default, or **Under the document title**. It applies to
+  invoices, estimates, sales orders, credit memos, receipts and statements, which now
+  share one block for the GST/HST and provincial numbers.
+- **Contract signed with** (#379). Estimates, sales orders and invoices take an
+  optional **Contract signed with** (up to 100 characters), printed as "Contract
+  with" next to the P.O. number. It carries from an estimate to the invoice or sales
+  order it becomes, and from a sales order to its invoice. On the invoice form it is
+  in the **Fields** menu, and an invoice that already has one always shows it. The
+  invoice API and the MCP `get-invoice` tool include it as `contract_contact`.
+  Fulfilling a sales order now also carries its **Customer PO #** to the invoice.
+- **A paid foreign-currency invoice prints its home total** (#379). Under **Balance
+  Due**, in grey, it shows the home-currency total the invoice was recorded at
+  ("Recorded in CAD"), in both invoice layouts. Issued and partly paid invoices print
+  only the document currency, as before.
+- **An account can carry two default tax codes.** In **Chart of Accounts**, an Income
+  or Expense account now takes up to two **Default tax codes** (for example GST and
+  QST in Quebec), and picking the account on a line fills in both, each applied
+  separately. **Expenses** and **Reimbursements** lines now pick up the account's
+  defaults too, as bills and cheques already did. The API exposes the second code as
+  `default_secondary_tax_code_id` on accounts.
+
+### Security
+
+- **Dependencies updated past new security advisories.** `laravel/framework` 13.46.0
+  fixes six advisories published on 2026-12-09, among them operator injection in the
+  two-argument form of `whereRelation()`, `wherePivot()` and `whereNot()`, an open
+  redirect past `RedirectResponse::enforceSameOrigin()`, and `X-Forwarded-Prefix`
+  values from trusted proxies reaching generated URLs and password-reset mail.
+  `smalot/pdfparser` 2.15.0 fixes endless recursion on a self-invoking form XObject
+  (GHSA-2fjp-6r8q-fg35), and `masterminds/html5` 2.13.0, dompdf's HTML parser, fixes
+  GHSA-pj59-fvjc-74pp and GHSA-6c7p-58mg-f5jv. The other Dependabot updates come
+  along (`livewire/livewire` 4.4.12, `laravel/fortify` 1.45.0, `laravel/passport`
+  13.13.0, `setasign/fpdi` 2.6.11, `resend/resend-php` 1.20.0, `vite` 8.4.2, `chart.js`
+  4.6.3). Every printed document (cheques, T4 slips, invoices, statements, pay stubs,
+  reports, statutory accounts) renders pixel for pixel as before.
+- **TCPDF stays on 6.11.4.** The fix for its SSRF advisory (GHSA-w76r-cf73-c2vx) is
+  TCPDF 7, a new engine that FPDI cannot drive yet, so T4 slips, merged PDFs, report
+  packages and UK statutory accounts would stop printing. LineLedger never gives TCPDF
+  a URL, which the advisory needs, so `composer.json` ignores that one advisory with
+  the reason recorded beside it.
+
+### Fixed
+
+- **Dismissed Inbox items can be restored or deleted with their files** (#378).
+  Dismissing hid an item for good: there was no list of dismissed items and no way
+  to delete the file it held, which stayed in storage and in the Attachment index.
+  The Inbox now switches between **Active** and **Dismissed**. **Restore** puts a
+  dismissed item back (Promoted if it became a document, otherwise Needs review), and
+  **Delete** removes an item and its file for good, after you confirm, on any row that
+  has finished reading and never became a document. An item that became a bill or
+  expense keeps its file until that transaction is deleted. In the **Attachment
+  index**, an Inbox file now reads Inbox with its file name, marked "(dismissed)"
+  when it is, and links to its review page or the Inbox. No migration.
+- **A typed date goes in the way it reads.** A date field had no upper bound, so
+  Chrome's year segment took up to six digits. Typing 20231115 left the field empty,
+  and typing a US-order 11152023 into a year-first field made it 111520-02-03, which
+  the server refused as "not a valid date". People entering historical fixed assets
+  read that as the app refusing their 2023 date. Every date field without its own
+  bounds now gets a range of 1900 to 9999, so the year moves on after four digits, and
+  the browser flags a year typed in the wrong order (1115-02-23) before the form is
+  sent. The calendar picker is unchanged.
+- **The asset form warns before drafting depreciation for months that have already
+  ended.** With automatic depreciation on and an in-service date in the past, the form
+  says how many monthly entries LineLedger will draft and the month they start from,
+  leaving out months on or before the closing date. If those months are already in the
+  books, for example in balances carried over from another system, it points to
+  setting a closing date or to the Opening balances import.
+- **The fixed-asset CSV import checks dates in its preview.** A date it couldn't read
+  used to pass the preview and then abort the whole import at commit. An ambiguous
+  `05/11/2023` was silently read as May 11. Dates are now read year first
+  (`2023-11-15`, optionally with a time), and as slashed day/month only when the order
+  is clear (`15/11/2023` and `11/15/2023`). Anything else is a row error in the
+  preview, and so is an in-service date before the acquired date.
 - **An invited person joins the organization instead of being asked to set one up.**
   The invitation was remembered only by the browser session that followed the email
   link, so signing up at the site directly, confirming the email address in another
@@ -26,6 +225,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The two-factor sign-in screen says where the code comes from.** It now names the
   authenticator app, says the code is never sent by email or text message, and points
   to recovery codes. People were waiting for a code that never arrives.
+- **Box 6 no longer says "excluding VAT" on a Flat Rate Scheme return** (#323). Under
+  the scheme Box 6 holds the flat rate turnover including VAT, but its description
+  still read "Total value of sales and all other outputs, excluding VAT". On a return
+  under the scheme it now reads "including VAT on Flat Rate Scheme sales", on the VAT
+  Return report, its CSV export and the tax return page. The figure itself was already
+  right and is unchanged, and a return that is not under the scheme keeps HMRC's
+  wording. No migration.
 
 ## [1.5.4] - 2026-12-07
 
@@ -2709,7 +2915,9 @@ general ledger as the single source of truth.
   set them only if you're moving to object storage, then run
   `php artisan storage:check`. See the README's **Object storage** section.
 
-[Unreleased]: https://github.com/lineledger/lineledger/compare/v1.5.4...HEAD
+[Unreleased]: https://github.com/lineledger/lineledger/compare/v1.5.6...HEAD
+[1.5.6]: https://github.com/lineledger/lineledger/compare/v1.5.5...v1.5.6
+[1.5.5]: https://github.com/lineledger/lineledger/compare/v1.5.4...v1.5.5
 [1.5.4]: https://github.com/lineledger/lineledger/compare/v1.5.3...v1.5.4
 [1.5.3]: https://github.com/lineledger/lineledger/compare/v1.5.2...v1.5.3
 [1.5.2]: https://github.com/lineledger/lineledger/compare/v1.5.1...v1.5.2

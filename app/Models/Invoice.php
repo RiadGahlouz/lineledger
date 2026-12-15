@@ -5,6 +5,8 @@ namespace App\Models;
 use App\Concerns\BelongsToCompany;
 use App\Concerns\GuardsPostedDeletion;
 use App\Enums\InvoiceStatus;
+use App\Enums\ReceiptStatus;
+use App\Support\Currency;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -28,7 +30,7 @@ use Illuminate\Support\Carbon;
     'document_discount_cents', 'document_discount_pct',
     'currency_code', 'fx_rate', 'home_total_cents',
     'amount_paid_cents', 'reconciled_cents', 'memo', 'is_opening_balance',
-    'customer_po', 'ship_date', 'ship_via', 'fob', 'tracking_no', 'customer_message',
+    'customer_po', 'contract_contact', 'ship_date', 'ship_via', 'fob', 'tracking_no', 'customer_message',
     'posted_at', 'posted_by_user_id',
     'voided_at', 'voided_by_user_id', 'journal_entry_id', 'recurring_document_id', 'member_id',
     'form_style_id', 'reminders_enabled',
@@ -179,6 +181,52 @@ class Invoice extends Model
     {
         return $this->currency_code !== null
             && ! $this->company->isHomeCurrency($this->currency_code);
+    }
+
+    /**
+     * The home-currency total this invoice was posted at, for printing on a
+     * paid foreign-currency invoice: the figure that went to revenue and
+     * receivables at the invoice's rate, not what the payment brought in at
+     * its own rate (the difference is booked as a realized FX gain or loss).
+     * Null for a home-currency invoice, or one not yet paid in full, so the
+     * invoice the customer still has to pay shows only what they owe.
+     */
+    public function paidHomeTotalCents(): ?int
+    {
+        if ($this->status !== InvoiceStatus::Paid || $this->home_total_cents === null) {
+            return null;
+        }
+
+        return $this->isForeignCurrency() ? (int) $this->home_total_cents : null;
+    }
+
+    /**
+     * What the payments on a paid foreign-currency invoice brought in, in home
+     * currency: each posted receipt's application at that receipt's own rate
+     * (the rate the bank gave), summed. Set beside {@see paidHomeTotalCents()},
+     * the difference is the realized exchange gain or loss ReceiptPoster booked.
+     * Null wherever paidHomeTotalCents() is, and when a credit memo or
+     * write-off settled part of the invoice (the receipts then cover only part
+     * of the recorded total, so the two would not compare).
+     */
+    public function paidReceivedHomeCents(): ?int
+    {
+        if ($this->paidHomeTotalCents() === null || (int) $this->reconciled_cents !== 0) {
+            return null;
+        }
+
+        $applications = $this->receiptApplications()
+            ->whereHas('receipt', fn (Builder $receipt) => $receipt->where('status', ReceiptStatus::Posted->value))
+            ->with('receipt')
+            ->get();
+
+        if ($applications->isEmpty() || $applications->contains(fn (ReceiptApplication $a) => $a->receipt?->fx_rate === null)) {
+            return null;
+        }
+
+        return (int) $applications->sum(
+            fn (ReceiptApplication $a): int => Currency::toHomeCents((int) $a->amount_cents, (string) $a->receipt->fx_rate),
+        );
     }
 
     public function isOpen(): bool

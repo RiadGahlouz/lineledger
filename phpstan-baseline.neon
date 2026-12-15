@@ -727,6 +727,12 @@ parameters:
 			path: app/Listeners/Security/SecurityLogListener.php
 
 		-
+			message: '#^Trait App\\Livewire\\Concerns\\AppliesBusinessUse is used zero times and is not analysed\.$#'
+			identifier: trait.unused
+			count: 1
+			path: app/Livewire/Concerns/AppliesBusinessUse.php
+
+		-
 			message: '#^Trait App\\Livewire\\Concerns\\DeletesListRecords is used zero times and is not analysed\.$#'
 			identifier: trait.unused
 			count: 1
@@ -803,6 +809,12 @@ parameters:
 			identifier: trait.unused
 			count: 1
 			path: app/Livewire/Concerns/ManagesStatementLineTax.php
+
+		-
+			message: '#^Trait App\\Livewire\\Concerns\\RemembersGridColumns is used zero times and is not analysed\.$#'
+			identifier: trait.unused
+			count: 1
+			path: app/Livewire/Concerns/RemembersGridColumns.php
 
 		-
 			message: '#^Trait App\\Livewire\\Concerns\\ShowsEditLock is used zero times and is not analysed\.$#'
@@ -989,78 +1001,6 @@ parameters:
 			identifier: property.notFound
 			count: 1
 			path: app/Models/BillPayment.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\BudgetLine\:\:\$month_10_cents\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/BudgetLine.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\BudgetLine\:\:\$month_11_cents\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/BudgetLine.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\BudgetLine\:\:\$month_12_cents\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/BudgetLine.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\BudgetLine\:\:\$month_1_cents\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/BudgetLine.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\BudgetLine\:\:\$month_2_cents\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/BudgetLine.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\BudgetLine\:\:\$month_3_cents\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/BudgetLine.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\BudgetLine\:\:\$month_4_cents\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/BudgetLine.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\BudgetLine\:\:\$month_5_cents\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/BudgetLine.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\BudgetLine\:\:\$month_6_cents\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/BudgetLine.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\BudgetLine\:\:\$month_7_cents\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/BudgetLine.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\BudgetLine\:\:\$month_8_cents\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/BudgetLine.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\BudgetLine\:\:\$month_9_cents\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Models/BudgetLine.php
 
 		-
 			message: '#^Method App\\Models\\Company\:\:members\(\) should return Illuminate\\Database\\Eloquent\\Relations\\BelongsToMany\<App\\Models\\User, \$this\(App\\Models\\Company\), Illuminate\\Database\\Eloquent\\Relations\\Pivot, ''pivot''\> but returns Illuminate\\Database\\Eloquent\\Relations\\BelongsToMany\<App\\Models\\User, \$this\(App\\Models\\Company\), App\\Models\\Membership, ''pivot''\>\.$#'
@@ -1533,14 +1473,9 @@ parameters:
 		-
 			message: '#^Cannot access property \$value on string\.$#'
 			identifier: property.nonObject
-			count: 5
-			path: app/Services/GlobalSearch.php
-
-		-
-			message: '#^Strict comparison using \=\=\= between string and App\\Enums\\BillType\:\:Reimbursement will always evaluate to false\.$#'
-			identifier: identical.alwaysFalse
 			count: 1
 			path: app/Services/GlobalSearch.php
+
 
 		-
 			message: '#^Call to function is_array\(\) with string\|null will always evaluate to false\.$#'
@@ -2105,12 +2040,6 @@ parameters:
 			identifier: identical.alwaysFalse
 			count: 1
 			path: app/Services/Posting/PayrollChequePoster.php
-
-		-
-			message: '#^Access to an undefined property App\\Models\\CustomerReceipt\:\:\$fx_rate\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Services/Posting/ReceiptPoster.php
 
 		-
 			message: '#^Using nullsafe property access "\?\-\>fx_rate" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'

@@ -76,7 +76,8 @@ new #[Title('Documentation — Accounting')] class extends Component {}; ?>
             <li>{{ __('From the Type dropdown, pick the subtype that best describes the account. The options are grouped under the five top-level types, so you will see entries like “Asset: Bank” or “Expense: Cost Of Goods Sold”.') }}</li>
             <li>{{ __('Optionally pick a Parent account to nest it underneath another for grouped reporting, and add a Description.') }}</li>
             <li>{{ __('Leave Cash flow activity on “Auto (classify by type)” unless you want to force a balance-sheet account into a particular section of the Statement of Cash Flows.') }}</li>
-            <li>{{ __('For a Canadian organization, map the account to a GIFI line — the CRA code it rolls up to on the GIFI statement when you file a T2, T5013, or T2125. For an Income or Expense account, pick a Default tax code to pre-select whenever a transaction line posts here.') }}</li>
+            <li>{{ __('For a Canadian organization, map the account to a GIFI line — the CRA code it rolls up to on the GIFI statement when you file a T2, T5013, or T2125. For an Income or Expense account, pick up to two Default tax codes (e.g. GST and QST) to pre-select whenever a transaction line posts here.') }}</li>
+            <li>{{ __('With Business use of expenses switched on in the organization settings, an Expense account also offers a Business use % — the share of a mixed-use cost, such as a home phone, that is business. Lines posting to the account then book only that share; see Vendors → Mixed-use expenses.') }}</li>
             <li>{{ __('With multi-currency on, a Bank or Credit Card account also offers a Currency. It is fixed once the account has activity.') }}</li>
             <li>{{ __('For most balance-sheet accounts you can enter an Opening balance (optional) and the As of date it starts from — see Opening balances below.') }}</li>
             <li>{{ __('Switch on Include in transfers if this account should appear in the From / To dropdowns when recording a transfer (a line of credit, for example). Bank and credit card accounts are always included.') }}</li>
@@ -168,14 +169,24 @@ new #[Title('Documentation — Accounting')] class extends Component {}; ?>
         {{-- ───────────────────────── Journal entries ───────────────────────── --}}
         <flux:heading size="lg" class="mt-8">{{ __('Journal entries') }}</flux:heading>
         <flux:text>
-            {{ __('A journal entry is a raw double-entry transaction — debits on one side, credits on the other. Use one for adjustments that do not fit the invoice, bill, or payment forms: depreciation, accruals, reclassifying an amount between accounts, and year-end closing entries. Open Accounting → Journal to see every posting to your general ledger. Search by entry number or memo, and use the status filter to show All, Drafts, Posted, or Voided entries.') }}
+            {{ __('A journal entry is a raw double-entry transaction — debits on one side, credits on the other. Use one for adjustments that do not fit the invoice, bill, or payment forms: depreciation, accruals, reclassifying an amount between accounts, and year-end closing entries. Open Accounting → Journal to see every posting to your general ledger.') }}
         </flux:text>
 
         <x-docs.figure
             src="{{ asset('docs/screenshots/accounting/journal-list.png') }}"
-            alt="{{ __('The Journal Entries list with the search box and status filter above dated, numbered rows showing memo, amount, and a Posted or Draft badge') }}"
+            alt="{{ __('The Journal Entries list with the search box and the Period, Start, End, Account, Type, Posted by, and Status filters above numbered rows showing date, type, memo, who posted the entry, amount, and a Posted badge') }}"
             caption="{{ __('The Journal Entries list. Every transaction in the app — invoices, bills, payments, transfers — appears here as a numbered entry with a Draft, Posted, or Voided badge.') }}"
         />
+
+        <flux:text>
+            {{ __('Narrow the list by Period or by your own Start and End dates, by Account, by Type (what created the entry: an invoice, a bill, a manual entry), by who posted it, and by Status. The search box takes an entry number, a memo, an amount, or a date. Each filter in use shows as a tag above the list; select it to remove that filter, or select Clear all. Select the Date, Entry #, or Posted on heading to sort by it.') }}
+        </flux:text>
+        <flux:text>
+            {{ __('Turn on Show lines to see each entry’s accounts with their debits and credits under it, like the General Ledger. Columns lets you add Name, Accounts, Posted on, Voided by, and Voided on, or hide what you do not need; your choice is remembered for this organization. Download saves every entry that matches your filters, with every column, as CSV or Excel: one row per entry, or one row per line while Show lines is on.') }}
+        </flux:text>
+        <flux:text>
+            {{ __('Posted by is the person who first posted the entry. Later edits are in the entry’s audit trail. An entry posted through the API or by a schedule has no person to show, so Posted by is a dash; choose No user recorded in the filter to find those.') }}
+        </flux:text>
 
         <p><strong>{{ __('To create a journal entry:') }}</strong></p>
         <ol class="list-decimal ps-6 space-y-1">

@@ -30,6 +30,8 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'statutory_line',
     'statutory_label',
     'default_tax_code_id',
+    'default_secondary_tax_code_id',
+    'business_use_percent',
     'normal_balance',
     'currency_code',
     'is_system',
@@ -118,6 +120,16 @@ class Account extends Model
     public function defaultTaxCode(): BelongsTo
     {
         return $this->belongsTo(TaxCode::class, 'default_tax_code_id');
+    }
+
+    /**
+     * The second default tax (e.g. QST alongside GST); never set without a first.
+     *
+     * @return BelongsTo<TaxCode, $this>
+     */
+    public function defaultSecondaryTaxCode(): BelongsTo
+    {
+        return $this->belongsTo(TaxCode::class, 'default_secondary_tax_code_id');
     }
 
     public function isLeaf(): bool
@@ -314,6 +326,7 @@ class Account extends Model
             'use_in_transfers' => 'boolean',
             'use_for_expenses' => 'boolean',
             'balance_cents' => 'integer',
+            'business_use_percent' => 'decimal:2',
         ];
     }
 }
