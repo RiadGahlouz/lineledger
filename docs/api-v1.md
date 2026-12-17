@@ -6,7 +6,7 @@ drive documents through the general ledger.
 
 > **Two documents, one API.** This guide is the narrative — auth, conventions,
 > lifecycle, and worked examples. The complete per-endpoint reference is the
-> machine-readable OpenAPI 3.1 spec (version `1.5.6`), served **unauthenticated** at
+> machine-readable OpenAPI 3.1 spec (version `1.5.7`), served **unauthenticated** at
 > **`GET /api/v1/openapi.json`** (source: `resources/api/openapi.yaml`). It covers
 > every resource in [§3](#3-the-resource-map). Point your client generator at that;
 > read this to understand how the API behaves.
@@ -614,6 +614,11 @@ curl -X POST https://your-host/api/v1/customers \
 > a customer an invoice or a payment reminder until one is turned on. If you're
 > migrating customers in and expect the dunning run to reach them, set these
 > explicitly.
+
+`invoice_email_message` (up to 2,000 characters) is the customer's own default message
+on invoice emails. `null` uses the organization's default message from Settings →
+Invoices. Leaving it out of an update keeps the current one. `estimate_email_message`
+is the same for estimate emails.
 
 ### 5.3 Invoice → payment, end to end
 

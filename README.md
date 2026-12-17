@@ -12,70 +12,94 @@ the source of truth — every posting document (invoice, bill, receipt, cheque,
 deposit) writes balanced journal entries, and the reports read straight back off
 the GL.
 
+**[Live demo](https://demo.lineledger.com)** (no signup) ·
+**[Install](#install)** ·
+**[Getting started guide (PDF)](https://github.com/lineledger/lineledger/releases/latest/download/lineledger-getting-started.pdf)** ·
+**[Announcements](#announcements)** ·
+**[Support](#support)**
+
+<img src="public/docs/screenshots/dashboard/dashboard.png" width="720" alt="The LineLedger dashboard: a daily insight, upcoming deadlines, cash, receivable and payable totals, a cash flow chart and recent transactions">
+
+## Run it yourself, or let us host it
+
+**Self-hosting is free**, with every feature on. Pick a route under [Install](#install).
+
+**LineLedger Books** is the paid, hosted version: the same software, run by us, so there
+is no server to keep. It is in beta.
+
+| Where | Who it is for | Details and pricing |
+| --- | --- | --- |
+| Canada | Canadian organizations | [lineledger.ca/pricing](https://lineledger.ca/pricing) |
+| United States and international | Organizations in any country | [lineledger.com/pricing](https://lineledger.com/pricing) |
+| United Kingdom | UK organizations | Coming soon to lineledger.co.uk, while we work through the UK regulatory requirements |
+
+You can export a full backup from LineLedger Books at any time and restore it on your own
+server.
+
 ## Status
 
-LineLedger is at **1.5.6**, released December 14, 2026. Global search finds documents
-by amount, date, account and line description, mixed-use expenses can book only their
-business share (input tax credits prorated too), a statement import can be undone, and
-a fixed asset takes the depreciation already recorded before it was added. Credit card
-CSV imports ask how the file signs charges, and invoice and statement emails now go out
-From the configured address, so SMTP logins stop refusing them.
-It follows 1.5.5 (December 13), which added two default tax codes per account, invoice
-numbers with a fixed suffix and a **Contract signed with** field, 1.5.4 (December 7),
-which added an **Exchange rate** box to payments and foreign-currency documents, the UK
-VAT Flat Rate Scheme and a switch to turn AI
-features off, 1.5.3 (December 6), which let each organization choose how amounts print on
-its documents and used the official French abbreviations throughout, 1.5.2
-(December 5), which added the paper size (Letter in Canada and the United States, A4
-elsewhere, or Legal) and printed report PDFs in the organization's document language,
-1.5.1 (December 4), a security patch that updated Laravel to 13.45 and let a
-deactivated foreign currency be reactivated, and 1.5.0
-(December 3), which added users and roles in the
-manner of QuickBooks Desktop Enterprise, Delete as QuickBooks Desktop does it, a filing
-and payment deadlines calendar, nightly organization backups you can prove restore, and
-an MCP server that reads what is on an invoice, and kept organizations sharing an
-installation further apart.
+LineLedger is at **1.5.7**, released December 16, 2026. It includes **Symfony security
+fixes**, so upgrade soon. A bank deposit can be applied to a customer's open invoices from
+the statement import or For Review, and For Review finds payments recorded after the import
+instead of counting them twice. Estimates can be emailed, and customers accept or reject
+them online. Each customer can have their own default email messages, and the Journal
+Entries list has filters, columns and downloads.
 
-**Payroll for 2027 is not in this release.** LineLedger calculates payroll for pay
-dates through December 31, 2026 and refuses later ones rather than use superseded
-rates. The 2027 tables and further payroll improvements will come in a future
-release, once Revenu Québec publishes its 2027 *Source Deduction Table for Québec
-Income Tax* (TP-1015.TI-V), expected soon.
-
-1.5.0 follows 1.4.6 (December 1), a patch that added `php artisan user:verify` to let an
-account past "verify your email" when its link can't arrive, 1.4.5 (November
-30), a security patch that updated the Symfony components LineLedger runs on to 8.1.12
-and the passkey library to 5.3.17, let invoices take a Customer PO # through the API
-and credit memos take negative quantities, and explained what to do when the Docker
-app container won't start, 1.4.4 (November 17), a patch that gave the
-GIFI Statement the CRA's own codes and names and let it download as a GIFI file for tax
-software, kept QuickBooks sub-accounts under their parents on import, made payment and
-tax pickers accept only what they offer, and added a next channel for release
-candidates, 1.4.3 (November 5), a security patch that updated the Symfony components
-LineLedger runs on to 8.1.11, 1.4.2 (also November 5), a security patch that made
-combined report groups, search, scheduled report emails and attachment downloads
-respect a Custom member's sections, and made Edit on a member work again,
-1.4.1 (November 2), a patch that made actions on an open page work again on any
-installation whose `APP_URL` isn't `localhost`, 1.4.0 (October 29), which added
-statutory accounts for UK companies and an Airy invoice layout, and fixed security,
-foreign-currency, payroll year-end filing and restore problems, 1.3.1 (October 24), a patch
-that stops a new site admin's "Set up email" link from dead-ending at two-factor
-authentication, 1.3.0 (October 22), which added a one-click install on a DigitalOcean
-Droplet and email settings you set up from inside the app, 1.2.2 (also October 22, a
-one-command deploy to DigitalOcean App Platform), 1.2.1
-(October 19) and 1.2.0 (October 18), which added French and United Kingdom
-organizations; 1.1.0 shipped September 18 and 1.0.0 August 15, 2026 (see
-[`CHANGELOG.md`](CHANGELOG.md)). Running an existing install? Read
-[`UPGRADING.md`](UPGRADING.md) before you pull — it covers the backup-first,
+[`CHANGELOG.md`](CHANGELOG.md) has every release. Running an existing install? Read
+[`UPGRADING.md`](UPGRADING.md) before you pull: it covers the backup-first,
 `php artisan app:upgrade` path for both Docker and Forge, and the same material is in
-the in-app docs under **Self-hosting & upgrades** (`/docs/self-hosting`, once signed
-in). The code is open source (AGPLv3) for transparency and to share how a real
-Laravel SaaS-style app is structured.
-**This repository is not actively soliciting external contributions or issues**
-— you're welcome to read, learn, and fork under the
-terms of the [license](#license) below. The software is provided **as is, used at
-your own risk, and is not a substitute for professional accounting or tax
-advice** — please read the [Disclaimer & no warranty](#disclaimer--no-warranty).
+the in-app docs under **Self-hosting & upgrades** (`/docs/self-hosting`, once signed in).
+
+**Payroll for 2027 is not in this release.** LineLedger 1.5.7 calculates payroll for pay
+dates through December 31, 2026 and refuses later ones rather than use superseded
+rates. The 2027 tables are on the `next` branch, planned for 1.6.0.
+
+The software is provided **as is, used at your own risk, and is not a substitute for
+professional accounting or tax advice**. Please read the
+[Disclaimer & no warranty](#disclaimer--no-warranty).
+
+## Releases and roadmap
+
+LineLedger is under active development. Our usual rhythm, though not a guarantee, is a
+**minor release about every 4 weeks** and a **patch release at least every week**.
+
+- **`main`** is the stable line. Patch releases are cut from it.
+- **`next`** holds what is planned for the next minor release. To try it early, see
+  [Release channels](#release-channels).
+
+**Planned for 1.6.0.** These are on `next` now and may still change:
+
+- Payroll tables for 2027
+- Single sign-on (OpenID Connect) for self-hosted installs
+- Subtotal, Discount and Payment items on sales forms
+- REST API: reports, safe retries, conditional writes and incremental sync
+
+## Announcements
+
+**Highly recommended, especially if you host LineLedger yourself:** sign up at
+**[lineledger.com/newsletter](https://lineledger.com/newsletter)** for new releases and
+news by email, at least monthly. Choose Canada, the United States, the United Kingdom or
+any mix of them.
+
+To hear about every release, patches included, also choose **Watch → Custom → Releases**
+at the top of this repository.
+
+## Support
+
+| Where | Use it for |
+| --- | --- |
+| [GitHub Issues](https://github.com/lineledger/lineledger/issues) | Bugs: something is broken or gives a wrong figure |
+| [GitHub Discussions](https://github.com/lineledger/lineledger/discussions) | Ideas, feature requests, questions and general discussion |
+| [hello@lineledger.com](mailto:hello@lineledger.com) | Anything private, and LineLedger Books accounts |
+
+Support is best effort, with no guaranteed response time.
+
+- **Issues and Discussions are public.** Never post real financial data, Social Insurance
+  Numbers, passwords, your `.env` file or your `APP_KEY`.
+- **Found a security problem?** Report it privately, as [`SECURITY.md`](SECURITY.md)
+  describes.
+- **Want to contribute code?** Start with an issue or a discussion before you open a pull
+  request; see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Install
 
@@ -97,7 +121,7 @@ Pick the route that fits; each links to its full guide further down.
 
    ```bash
    #!/bin/bash
-   curl -fsSL https://raw.githubusercontent.com/lineledger/lineledger/v1.5.6/docker/digitalocean/droplet/install.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/lineledger/lineledger/v1.5.7/docker/digitalocean/droplet/install.sh | bash
    ```
 
 2. A few minutes after it boots, open `http://<droplet-ip>` and register. The first
@@ -787,7 +811,7 @@ No clone needed — fetch the compose bundle for the release, configure, and sta
 
 ```bash
 mkdir lineledger && cd lineledger
-base=https://raw.githubusercontent.com/lineledger/lineledger/v1.5.6/docker
+base=https://raw.githubusercontent.com/lineledger/lineledger/v1.5.7/docker
 curl -fsSLO "$base/docker-compose.yml"
 curl -fsSL  "$base/.env.example" -o .env
 curl -fsSLO "$base/backup.sh"
@@ -804,7 +828,7 @@ docker compose run --rm --no-deps app php artisan key:generate --show
 docker compose up -d
 ```
 
-Fetch from the tag you are deploying (`v1.5.6` above), not `main` — the compose
+Fetch from the tag you are deploying (`v1.5.7` above), not `main` — the compose
 file, entrypoint and scripts on `main` may already describe the next release.
 
 **Set up mail before anyone else registers.** Invitations, password resets and alerts
@@ -902,6 +926,16 @@ docker compose exec app php artisan tinker
 The app hashes it when it saves. This skips the password-strength rules, so choose a
 strong one, and the account's two-factor authentication still applies.
 
+### If the verification link gives a 403
+
+The email arrives, but its link opens a **403** page saying the signature is invalid.
+Behind a reverse proxy, this almost always means LineLedger doesn't trust the proxy. It
+then sees plain HTTP, while the link was signed for the `https://` address in `APP_URL`.
+File uploads fail for the same reason. Set `TRUSTED_PROXIES`, and have the proxy send
+`X-Forwarded-Proto` and the original `Host`:
+[HTTPS / reverse proxy](#https--reverse-proxy) has a complete example. The same link
+works once that is fixed, unless it is more than an hour old; then request a new one.
+
 ### Upgrading
 
 Release notes and anything a specific version needs are in
@@ -909,7 +943,7 @@ Release notes and anything a specific version needs are in
 
 ```bash
 ./backup.sh                                # 1. DB dump + storage volume + .env into ./backups
-# 2. in .env, pin the release:  LINELEDGER_VERSION=1.5.6
+# 2. in .env, pin the release:  LINELEDGER_VERSION=1.5.7
 docker compose pull && docker compose up -d   # 3. new image; app:upgrade runs on boot
 docker compose exec app php artisan app:upgrade --verify   # 4. confirm, and prove the books
 ```
@@ -917,14 +951,14 @@ docker compose exec app php artisan app:upgrade --verify   # 4. confirm, and pro
 The app container's entrypoint runs `php artisan app:upgrade` on every boot —
 pending migrations, then the post-upgrade data steps the releases ship (since 1.1.0,
 the two `banking:backfill-*` commands; 1.2.0 through 1.3.1 add none; 1.4.0 adds
-`backup:repair-encrypted-columns` and `currency:backfill-reversal-memos`; 1.4.1 through 1.4.6 add none; 1.5.0 adds `access:sync-roles` and `deletions:purge-soft-deleted`; 1.5.1 adds none; 1.5.2 adds none; 1.5.3 adds none; 1.5.4 adds none; 1.5.5 adds none; 1.5.6 adds none) — and the workers wait for it to become
+`backup:repair-encrypted-columns` and `currency:backfill-reversal-memos`; 1.4.1 through 1.4.6 add none; 1.5.0 adds `access:sync-roles` and `deletions:purge-soft-deleted`; 1.5.1 adds none; 1.5.2 adds none; 1.5.3 adds none; 1.5.4 adds none; 1.5.5 adds none; 1.5.6 adds none; 1.5.7 adds none) — and the workers wait for it to become
 healthy. Set `MIGRATE_ON_BOOT=false` in `.env` if you would rather the container
 boot on the old schema and run `docker compose exec app php artisan app:upgrade`
 yourself once the backup is confirmed. Step 4 is idempotent: with nothing left to
 migrate it just runs `integrity:check` and exits non-zero if the ledger doesn't
 reconcile, which is the moment to reach for `restore.sh`.
 
-Image tags: `1.5.6` (exact release), `1.5` (moves with patch releases on the 1.5
+Image tags: `1.5.7` (exact release), `1.5` (moves with patch releases on the 1.5
 line — the pin most self-hosters want), `latest` (newest final release, never
 `main`), `next` (newest release of any kind, release candidates included; see
 [Release channels](#release-channels)), and `edge` (`main`, amd64-only, if you want
@@ -935,7 +969,7 @@ that runs `app:upgrade`.
 
 ### Release channels
 
-LineLedger ships on two channels. **Stable** gets final releases (`1.5.6`), and
+LineLedger ships on two channels. **Stable** gets final releases (`1.5.7`), and
 is what every install follows unless you choose otherwise. **Next** gets release
 candidates as well (`1.6.0-rc.1`, then `-rc.2` …): the next minor release, tested
 on both databases but not yet run by many installs. Each final release reaches
@@ -1145,6 +1179,62 @@ so list any other names it's reached by in `TRUSTED_HOSTS`. Leave
 `TRUSTED_PROXIES` empty in cases 2 and 3: with the app reached directly, a
 forwarding header from a client is just client input.
 
+#### Example: a proxy on the same server
+
+`books.example.com` is served by Apache or nginx on the Docker host, which holds the
+certificate and forwards to LineLedger on port 8080. In `.env`:
+
+```env
+APP_URL=https://books.example.com
+HTTP_PORT=127.0.0.1:8080
+TRUSTED_PROXIES=172.16.0.0/12
+```
+
+`TRUSTED_PROXIES` is the address the *container* sees the proxy connect from. With
+the proxy on the Docker host, that is the Docker network's gateway, not the server's
+public IP and not your visitors' addresses. To see your network's range:
+
+```bash
+docker network inspect lineledger_default --format '{{(index .IPAM.Config 0).Subnet}}'
+```
+
+`172.16.0.0/12` covers anything from `172.16.x.x` to `172.31.x.x`. If yours is outside
+that, such as `192.168.16.0/20`, set `TRUSTED_PROXIES` to the range the command prints.
+
+**Apache**, inside the `<VirtualHost>` for port 443. It needs the `proxy`, `proxy_http`
+and `headers` modules. A control panel such as DirectAdmin has its own page for custom
+virtual host configuration; put it there, so the panel doesn't overwrite it.
+
+```apache
+ProxyPreserveHost On
+RequestHeader set X-Forwarded-Proto "https"
+ProxyPass / http://127.0.0.1:8080/
+ProxyPassReverse / http://127.0.0.1:8080/
+```
+
+Apache adds `X-Forwarded-For` itself. If your certificate renews through a file Apache
+serves from `/.well-known/acme-challenge/`, put
+`ProxyPass /.well-known/acme-challenge/ !` above the `ProxyPass /` line, so that request
+isn't sent to LineLedger.
+
+**nginx**, inside the `server` block that listens on 443:
+
+```nginx
+client_max_body_size 120m;
+
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+}
+```
+
+Without `client_max_body_size`, nginx refuses uploads over 1 MB.
+
+Reload the proxy, then run `docker compose up -d`. `docker compose restart` is not
+enough: it keeps the old `.env` values.
+
 ### Optional services
 
 Compose profiles bundle common extras:
@@ -1197,7 +1287,7 @@ There is nothing to configure before the first visit.
 
    ```bash
    #!/bin/bash
-   curl -fsSL https://raw.githubusercontent.com/lineledger/lineledger/v1.5.6/docker/digitalocean/droplet/install.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/lineledger/lineledger/v1.5.7/docker/digitalocean/droplet/install.sh | bash
    ```
 
    Pick a size with at least 2 GB of memory, and turn on **Backups** while
@@ -1254,7 +1344,7 @@ The only questions are your mail settings. You need [`doctl`](https://docs.digit
 brew install doctl jq        # or your platform's package manager
 doctl auth init              # paste a DigitalOcean API token with write access
 
-base=https://raw.githubusercontent.com/lineledger/lineledger/v1.5.6/docker/digitalocean
+base=https://raw.githubusercontent.com/lineledger/lineledger/v1.5.7/docker/digitalocean
 curl -fsSLO "$base/deploy.sh"
 curl -fsSLO "$base/app.yaml"
 chmod +x deploy.sh
@@ -1535,7 +1625,7 @@ things around it — take a backup before you click, and read
 [`UPGRADING.md`](UPGRADING.md) for anything the release needs beyond what
 `app:upgrade` does on its own. To upgrade by tag rather than by whatever is on
 `main`, swap the `git pull` line for
-`git fetch --tags origin && git checkout v1.5.6` (or point the Forge site at a
+`git fetch --tags origin && git checkout v1.5.7` (or point the Forge site at a
 release branch), so a deploy always lands on a version you chose. After the deploy,
 `php artisan app:upgrade --verify` proves the ledger still reconciles, and
 `proof:generate` refreshes `/verification` if you publish it.
@@ -1590,7 +1680,8 @@ release branch), so a deploy always lands on a version you chose. After the depl
   verification links and file uploads fail behind a proxy** — the app doesn't
   trust the proxy, so it sees the proxy's address and plain HTTP. Set
   `TRUSTED_PROXIES` to the proxy's address (Cloudflare's ranges for a
-  Cloudflare-proxied domain).
+  Cloudflare-proxied domain). For Docker, see the example under
+  [HTTPS / reverse proxy](#https--reverse-proxy).
 - **MCP OAuth connect fails with a 500 on the authorize or token step** and the log
   shows `Key path ".../storage/oauth-private.key" does not exist or is not
   readable` — Passport keys weren't generated. Run `php artisan passport:keys` once
@@ -1630,7 +1721,7 @@ rely on it for any financial, tax, or filing decision.
 **This covers the source code, not a hosted service.** This repository and the
 AGPLv3 govern the *software*. If you self-host, you operate it yourself — there
 is **no service, support, SLA, uptime, or backup guarantee** from Local Foundry
-Inc. The separate [Terms of Service](https://lineledger.ca/terms) apply only to
+Inc.; any help given through the [support channels](#support) is best effort. The separate [Terms of Service](https://lineledger.ca/terms) apply only to
 the hosted service operated by Local Foundry Inc., not to your own deployment.
 
 ## Trademarks & legal notice
@@ -1676,7 +1767,7 @@ Third-party names, logos, and marks referenced in this repository are the
 property of their respective owners and are used for identification purposes
 only.
 
-For trademark licensing inquiries, contact **hello@lineledger.ca**.
+For trademark licensing inquiries, contact **hello@lineledger.com**.
 
 ## License
 

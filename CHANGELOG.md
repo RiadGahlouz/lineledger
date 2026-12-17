@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.7] - 2026-12-16
+
+**Highlights.** Symfony moves to 8.2.2 for security advisories published on 2026-12-16, so
+upgrade soon. A bank deposit can be applied to a customer's open invoices from the
+statement import or For Review, and For Review finds payments recorded after the import
+instead of counting them twice. Estimates can be emailed to customers, who accept or
+reject them online. Each customer can have their own default email messages, and the
+Journal Entries list has filters, columns and downloads. Three migrations, no backfills
+and no new settings. See `UPGRADING.md`.
+
 ### Added
 
 - **Filters, columns and downloads on the Journal Entries list.** Narrow the journal by
@@ -18,12 +28,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the General Ledger. **Download** saves every matching entry as CSV or Excel, for members
   who may print. Members who can't open pay runs still see payroll entries as "Payroll",
   with no accounts or lines.
+- **A default invoice email message per customer.** The customer form's **Payment & billing**
+  tab has a **Default message on invoice emails**. It pre-fills the message when you send that
+  customer an invoice and goes out with their recurring invoices. Left blank, the default
+  message in Settings → Invoices is used, as before. Sub-customers have their own too. The
+  API reads and writes it as `invoice_email_message` on contacts. One migration.
+- **Email estimates to customers** (#397). **Actions → Send by email** on an estimate sends it
+  with the PDF attached, to up to 10 addresses, with a subject and message you can edit.
+  **Save & send** on the estimate form saves and opens the same dialog. The estimate lists
+  every email sent, and the estimates list marks the ones that have been emailed. The default
+  message comes from the customer, then Settings → Invoices; the API reads and writes the
+  customer's as `estimate_email_message` on contacts. One migration.
+- **Customers can accept or reject an estimate online.** The email links to a page with the
+  estimate and its PDF, with no sign-in. The answer sets the estimate's status and is kept
+  with the customer's name, note and the total they saw. The link works through the
+  estimate's expiry date (90 days when it has none), and an answer is refused if the estimate
+  changed after the page was opened.
+- **An email when a customer answers an estimate.** Whoever sent the estimate is told straight
+  away that it was accepted or rejected, with the customer's name, note and total. If they have
+  left or can no longer see estimates, the Owner is told instead.
+- **Choose the fields on estimates.** The estimate form has the **Fields** menu invoices have,
+  and the estimate page has **Columns**. They share the organization's invoice settings, so
+  an estimate now starts with the fields your invoices show instead of all of them. With the
+  Account column hidden, lines take the default sales account.
+- **A log warning when a reverse proxy isn't trusted.** If a proxy reports HTTPS but isn't in
+  `TRUSTED_PROXIES`, email verification links give a 403 and file uploads fail, with nothing
+  to say why. The log now names the address to add, at most once an hour. On Docker it shows
+  in `docker compose logs app`. Nothing is trusted automatically.
+- **Apply a bank deposit to a customer's invoices.** Money in on a bank statement can now pay
+  open invoices from the import review screen or For Review, the way money out pays bills. When
+  one open invoice has the exact amount, or a chosen customer's invoices add up to it, it is
+  filled in for you; **Apply to invoices** splits a payment across several, pays one in part, or
+  keeps what is left as customer credit. Confirming records the customer payment into that bank
+  account and marks the invoice paid. Undoing the import takes it back. One migration.
+- **For Review finds payments recorded after the import.** Opening For Review checks waiting
+  lines against the books again, so a customer payment, deposit or bill payment you entered
+  after importing the statement shows as a **Possible match** to confirm, instead of a line that
+  would count the money twice. An entry you marked **Not a match** isn't offered again.
 
 ### Changed
 
 - **Account descriptions on hover in the Chart of Accounts.** Hovering over an account's
   name shows its description, or "View ledger" when it has none. Clicking the name still
   opens the ledger.
+
+### Fixed
+
+- **A possible match left in For Review can be confirmed there.** When a statement import
+  found an entry of the same amount but wasn't sure, and you didn't decide during the import,
+  For Review showed an ordinary line to categorize, and accepting it posted the money a second
+  time. The row now shows the entry, with **Confirm match**, which posts nothing, and **Not a
+  match**. Until you choose, the line can't be accepted, split, bulk-categorized, paired as a
+  transfer or matched to a receipt. Excluding it and including it again keeps the match. The
+  Banking help page now covers matching a customer's invoice payment and undoing an import.
+- **For Review shows the bill a line is about to pay.** With a bill suggested, the list under the
+  Category read "Record as expense" until you touched it, though accepting paid the bill.
+- **Built-in invoice email text follows the customer's language.** With no default message set,
+  the text was in the sender's language while the rest of the email was in the customer's.
+
+### Security
+
+- **Symfony updated to 8.2.2.** `symfony/http-foundation`, `http-kernel`, `routing`, `mime`,
+  `mailer`, `serializer`, `error-handler` and `psr-http-message-bridge` move from 8.2.1. They
+  fix advisories published on 2026-12-16, among them CVE-2026-149647 (a `#` in the query string
+  let clients bypass signed URLs through the PSR-7 bridge), CVE-2026-149602 and CVE-2026-149622
+  (clients could choose their IP behind a trusted proxy) and CVE-2026-149610 (bare line feeds in
+  a message sent as SMTP commands). Lock file only; no other dependency changed.
 
 ## [1.5.6] - 2026-12-14
 
@@ -2915,7 +2985,8 @@ general ledger as the single source of truth.
   set them only if you're moving to object storage, then run
   `php artisan storage:check`. See the README's **Object storage** section.
 
-[Unreleased]: https://github.com/lineledger/lineledger/compare/v1.5.6...HEAD
+[Unreleased]: https://github.com/lineledger/lineledger/compare/v1.5.7...HEAD
+[1.5.7]: https://github.com/lineledger/lineledger/compare/v1.5.6...v1.5.7
 [1.5.6]: https://github.com/lineledger/lineledger/compare/v1.5.5...v1.5.6
 [1.5.5]: https://github.com/lineledger/lineledger/compare/v1.5.4...v1.5.5
 [1.5.4]: https://github.com/lineledger/lineledger/compare/v1.5.3...v1.5.4

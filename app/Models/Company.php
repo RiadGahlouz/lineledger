@@ -28,6 +28,7 @@ use App\Support\Storage\StorageDisks;
 use App\Support\Tax\ProvincialSalesTax;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Closure;
 use Database\Factories\CompanyFactory;
 use DomainException;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -392,6 +393,47 @@ class Company extends Model
     {
         return $this->invoiceSettings
             ?? new InvoiceSetting(['company_id' => $this->id, ...InvoiceSetting::defaults()]);
+    }
+
+    /**
+     * The message an invoice email to this customer starts from: the customer's
+     * own, else the organization's, else the built-in text in the language the
+     * rest of the email is written in. A typed message is never translated.
+     */
+    public function invoiceEmailMessageFor(?Contact $contact): string
+    {
+        return $this->firstEmailMessage(
+            $contact,
+            [$contact?->invoice_email_message, $this->invoiceSettingsOrNew()->email_default_message],
+            fn (): string => __('Please find your invoice attached. You can view and pay it online using the button below.'),
+        );
+    }
+
+    /**
+     * The same for an estimate email, which has its own two messages.
+     */
+    public function estimateEmailMessageFor(?Contact $contact): string
+    {
+        return $this->firstEmailMessage(
+            $contact,
+            [$contact?->estimate_email_message, $this->invoiceSettingsOrNew()->estimate_email_default_message],
+            fn (): string => __('Please find your estimate attached. You can view it online and accept or reject it using the button below.'),
+        );
+    }
+
+    /**
+     * @param  list<string|null>  $messages
+     * @param  Closure(): string  $builtIn
+     */
+    private function firstEmailMessage(?Contact $contact, array $messages, Closure $builtIn): string
+    {
+        foreach ($messages as $message) {
+            if (filled($message)) {
+                return (string) $message;
+            }
+        }
+
+        return Locales::using(Locales::forDocument($contact, $this), $builtIn);
     }
 
     /**
