@@ -5,14 +5,13 @@ namespace App\Mcp\Concerns;
 use App\Enums\AccountSubtype;
 use App\Enums\McpProposalStatus;
 use App\Models\Account;
-use App\Models\CompanyApiKey;
-use App\Models\Contact;
 use App\Models\McpWriteProposal;
+use App\Models\TaxCode;
 use App\Models\User;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use Laravel\Mcp\Response;
 
 /**
@@ -125,28 +124,53 @@ trait ProposesWrites
     }
 
     /**
-     * Resolve a caller-supplied contact reference (numeric id or display name) to a
-     * tenant contact, scoped by CompanyScope. Returns null when nothing matches.
+     * The tax code a line names by id. Null when it names none; a message when
+     * there is no such code, so a line is never staged with its tax left out.
      */
-    protected function resolveContact(mixed $ref): ?Contact
+    protected function resolveTaxCode(mixed $id, int $lineNo): TaxCode|string|null
     {
-        if ($ref === null || $ref === '') {
+        if ($id === null || $id === '') {
             return null;
         }
 
-        if (is_int($ref) || (is_string($ref) && ctype_digit($ref))) {
-            $byId = Contact::query()->whereKey((int) $ref)->first();
-            if ($byId !== null) {
-                return $byId;
-            }
+        $taxCode = is_numeric($id) ? TaxCode::query()->find((int) $id) : null;
+
+        return $taxCode ?? "Line {$lineNo}: no tax code with that id was found. Use a tax_code_id from the tax codes listing.";
+    }
+
+    /** A document's or contact's currency, spelled out: null means the home currency. */
+    protected function currencyCode(?string $currency): string
+    {
+        return mb_strtoupper($currency ?: $this->company()->currency_code);
+    }
+
+    /**
+     * The preview rows for a document's lines and totals, in its own currency.
+     *
+     * @param  list<array{description: ?string, quantity: string, unit_price_cents: int, account: ?Account, subtotal_cents: int, tax_cents: int}>  $lines  as the Save action will work them out
+     * @return list<string>
+     */
+    protected function previewAmounts(array $lines, ?string $currency): array
+    {
+        $rows = $currency !== null && ! $this->company()->isHomeCurrency($currency)
+            ? ["Currency: {$currency}", 'Lines:']
+            : ['Lines:'];
+
+        foreach ($lines as $line) {
+            $rows[] = '  - '.($line['description'] ?? 'Line item').": {$line['quantity']} x "
+                .$this->moneyIn($line['unit_price_cents'], $currency).' = '.$this->moneyIn($line['subtotal_cents'], $currency)
+                .($line['account'] !== null ? " [{$line['account']->code} {$line['account']->name}]" : '');
         }
 
-        $value = trim((string) $ref);
+        $subtotal = array_sum(array_column($lines, 'subtotal_cents'));
+        $tax = array_sum(array_column($lines, 'tax_cents'));
 
-        return Contact::query()
-            ->where('display_name', 'like', "%{$value}%")
-            ->orderBy('display_name')
-            ->first();
+        return [
+            ...$rows,
+            'Subtotal (before tax): '.$this->moneyIn($subtotal, $currency),
+            'Tax: '.$this->moneyIn($tax, $currency),
+            'Total: '.$this->moneyIn($subtotal + $tax, $currency),
+        ];
     }
 
     /**
@@ -246,12 +270,11 @@ trait ProposesWrites
      */
     protected function stageProposal(string $tool, array $payload, array $previewLines): Response
     {
-        $key = app()->bound('current_api_key') ? app('current_api_key') : null;
-        $user = Auth::guard('api')->user();
+        $previewLines = array_map($this->previewRow(...), $previewLines);
 
         $proposal = McpWriteProposal::create([
-            'company_api_key_id' => $key instanceof CompanyApiKey ? $key->id : null,
-            'user_id' => $user instanceof User ? $user->id : null,
+            'company_api_key_id' => $this->apiKey()?->id,
+            'user_id' => $this->oauthUser()?->id,
             'tool' => $tool,
             'payload' => $payload,
             'preview' => implode("\n", $previewLines),
@@ -264,26 +287,95 @@ trait ProposesWrites
         $lines[] = '';
         $lines[] = 'Nothing has been written yet. This is a proposal only.';
         $lines[] = "To commit it, call the confirm-proposal tool with token: {$proposal->idempotency_key}";
+        $lines[] = $this->apiKey() !== null
+            ? 'Only the API key that proposed it can confirm it.'
+            : 'Only the person who proposed it can confirm it.';
         $lines[] = "The proposal expires at {$proposal->expires_at->toDateTimeString()}.";
 
         return Response::text(implode("\n", $lines));
     }
 
     /**
-     * Load a pending-or-resolved proposal by its token, scoped to the current
-     * company by the global CompanyScope (so a token minted for another tenant is
-     * simply not found here). Returns null when no such proposal exists.
+     * The proposal with this token, locked until the transaction ends, when this
+     * connection is the one that proposed it: the same API key, or the same
+     * signed-in person (from any app they connected). Null otherwise, and the
+     * CompanyScope keeps the lookup inside the current company.
      */
-    protected function loadProposal(string $token): ?McpWriteProposal
+    protected function lockOwnProposal(string $token): ?McpWriteProposal
     {
         $token = trim($token);
+        $key = $this->apiKey();
+        $user = $this->oauthUser();
 
-        if ($token === '') {
+        if ($token === '' || ($key === null && $user === null)) {
             return null;
         }
 
         return McpWriteProposal::query()
             ->where('idempotency_key', $token)
+            ->when(
+                $key !== null,
+                fn ($query) => $query->where('company_api_key_id', $key?->id),
+                fn ($query) => $query->whereNull('company_api_key_id')->where('user_id', $user?->id),
+            )
+            ->lockForUpdate()
             ->first();
+    }
+
+    /**
+     * A text argument as it will be saved, or null when there is none.
+     */
+    protected function textArgument(mixed $value): ?string
+    {
+        return is_scalar($value) && (string) $value !== '' ? (string) $value : null;
+    }
+
+    /**
+     * The date a document will be due: the one given, else the document's own date,
+     * which is what the Save action falls back to when no terms are named.
+     */
+    protected function dueDateArgument(mixed $value, CarbonImmutable $documentDate): string|Response
+    {
+        if ($value === null || $value === '') {
+            return $documentDate->toDateString();
+        }
+
+        try {
+            return CarbonImmutable::parse(is_string($value) ? $value : throw new InvalidArgumentException)->toDateString();
+        } catch (InvalidArgumentException) {
+            return Response::error('The "due_date" must be a date (YYYY-MM-DD).');
+        }
+    }
+
+    /**
+     * One "Label: text" preview row for each text that will be saved.
+     *
+     * @param  array<string, ?string>  $texts
+     * @return list<string>
+     */
+    protected function previewTexts(array $texts): array
+    {
+        $rows = [];
+
+        foreach ($texts as $label => $text) {
+            if ($text !== null) {
+                $rows[] = "{$label}: {$text}";
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Keep a preview row on one line: a line break in someone's text shows as a
+     * mark, and characters that are invisible or reorder text are taken out, so
+     * nothing typed into a field reads as a row of its own.
+     */
+    protected function previewRow(string $row): string
+    {
+        $row = (string) preg_replace('/\s*[\r\n\v\f\x{85}\x{2028}\x{2029}]+\s*/u', ' ⏎ ', mb_scrub($row));
+        $row = (string) preg_replace('/[\p{Cc}]+/u', ' ', $row);
+
+        return (string) preg_replace('/[\x{061C}\x{200B}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{FEFF}]+/u', '', $row);
     }
 }

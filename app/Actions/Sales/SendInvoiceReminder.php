@@ -10,6 +10,8 @@ use App\Models\Invoice;
 use App\Models\InvoiceReminderLog;
 use App\Models\ReminderTier;
 use App\Notifications\Sales\InvoiceReminderNotification;
+use App\Services\Sales\CustomerAmountDue;
+use App\Support\Mail\Recipients;
 use App\Support\Security\SensitiveFeatureGate;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -30,12 +32,14 @@ final class SendInvoiceReminder
     public function __construct(
         protected IssuePortalLoginToken $tokens,
         protected SensitiveFeatureGate $gate,
+        protected CustomerAmountDue $amountDue,
     ) {}
 
     /**
      * @param  bool  $bypassOptIn  Set only on human-initiated sends.
      * @return bool Whether a reminder was sent (false when skipped — no email, the
-     *              customer has not opted in, or this tier was already logged).
+     *              customer has not opted in, their credit on account covers the
+     *              invoice, or this tier was already logged).
      *
      * @throws TwoFactorRequiredException when the installation keeps customer
      *                                    email behind two-factor authentication and it isn't on
@@ -55,7 +59,20 @@ final class SendInvoiceReminder
             return false;
         }
 
+        // Edited to 0.00 since it was listed: there is nothing to ask for.
+        if ((int) $invoice->total_cents === 0) {
+            return false;
+        }
+
         if (! $bypassOptIn && ! $contact->reminder_emails_enabled) {
+            return false;
+        }
+
+        // Never ask for what the customer's credit already covers. Checked before
+        // the tier is claimed, so it can still go out if the credit is used up.
+        $amountDue = $this->amountDue->byInvoice($company, [(int) $contact->id])[$invoice->id] ?? 0;
+
+        if ($amountDue <= 0) {
             return false;
         }
 
@@ -70,27 +87,33 @@ final class SendInvoiceReminder
             return false;
         }
 
-        $intendedPath = route('portal.invoices.show', [
-            'company' => $company->slug,
-            'invoice' => $invoice->id,
-        ], absolute: false);
-
-        $payUrl = $this->tokens->handle($company, $contact, $intendedPath);
-
         $settings = $company->invoiceSettingsOrNew();
-        $cc = $settings->email_cc_self && $settings->email_from_address ? [$settings->email_from_address] : [];
+
+        // No link when the organization emails the PDF only (Settings → Invoices).
+        $payUrl = $settings->email_include_link
+            ? $this->tokens->handle($company, $contact, route('portal.invoices.show', [
+                'company' => $company->slug,
+                'invoice' => $invoice->id,
+            ], absolute: false))
+            : null;
+
+        // No sender to fall back on: a scheduled reminder has nobody behind it.
+        $cc = $settings->email_cc_self
+            ? Recipients::withCopiesTo($company->businessEmailsFor(null), [], [$email])
+            : [];
 
         $reminder = new InvoiceReminderNotification(
             invoice: $invoice,
             company: $company,
             payUrl: $payUrl,
-            subject: $tier->renderSubject($invoice),
-            body: $tier->renderBody($invoice),
+            subject: $tier->renderSubject($invoice, $amountDue),
+            body: $tier->renderBody($invoice, $amountDue),
             replyToAddress: $settings->email_from_address,
             senderName: $settings->email_from_name,
             cc: $cc,
         );
         $reminder->reminderLogId = (int) $log->id;
+        $reminder->amountDueCents = $amountDue;
 
         Notification::route('mail', [$email])->notify($reminder);
 

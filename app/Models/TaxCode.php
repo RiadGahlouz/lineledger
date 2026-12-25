@@ -2,7 +2,10 @@
 
 namespace App\Models;
 
+use App\Actions\MasterData\SaveTaxCode;
 use App\Concerns\BelongsToCompany;
+use App\Concerns\HasRowVersion;
+use App\Concerns\RecordsApiTombstones;
 use App\Enums\TaxAppliesTo;
 use App\Support\Locales;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -20,7 +23,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 #[Fillable(['company_id', 'code', 'name', 'rate_basis_points', 'agency_id', 'is_recoverable', 'applies_to', 'is_active'])]
 class TaxCode extends Model
 {
-    use BelongsToCompany;
+    use BelongsToCompany, HasRowVersion, RecordsApiTombstones;
 
     /**
      * @return BelongsTo<TaxAgency, $this>
@@ -42,6 +45,21 @@ class TaxCode extends Model
         }
 
         return (int) round(($subtotalCents * (float) $this->rate_basis_points) / 10000);
+    }
+
+    /**
+     * Whether this code charges tax that has to post to a tax agency's payable
+     * account and has no agency: tax on a sale is owed to one, and recoverable tax
+     * on a purchase is claimed back from one. Only tax a purchase can't claim back
+     * needs none, because it is part of the cost. {@see SaveTaxCode} refuses to
+     * save an active code like this; an older release, or a backup of one, can
+     * still hold one, and the posters refuse its tax.
+     */
+    public function lacksAgency(): bool
+    {
+        return $this->agency_id === null
+            && (float) $this->rate_basis_points > 0
+            && ($this->applies_to !== TaxAppliesTo::PurchaseOnly || $this->is_recoverable);
     }
 
     public function ratePercent(): float
@@ -190,6 +208,19 @@ class TaxCode extends Model
             ->filter()
             ->values()
             ->all();
+    }
+
+    /**
+     * A pair of default codes as stored: blanks dropped, a second code never
+     * without a first, and the same code never twice.
+     *
+     * @return array{0: ?int, 1: ?int}
+     */
+    public static function compactPair(mixed $primary, mixed $secondary): array
+    {
+        $ids = array_values(array_unique(array_filter([(int) $primary, (int) $secondary])));
+
+        return [$ids[0] ?? null, $ids[1] ?? null];
     }
 
     /**

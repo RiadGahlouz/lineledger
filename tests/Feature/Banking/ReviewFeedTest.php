@@ -3,7 +3,10 @@
 use App\Actions\Banking\BulkCategorizeStatementLines;
 use App\Actions\Banking\BulkSetStatementLineStatus;
 use App\Enums\AccountSubtype;
+use App\Enums\Activity;
+use App\Enums\BankStatementImportStatus;
 use App\Enums\CompanyRole;
+use App\Enums\PermissionAction;
 use App\Enums\StatementLineMatchStatus;
 use App\Exceptions\Posting\PeriodLockedException;
 use App\Models\Account;
@@ -13,8 +16,10 @@ use App\Models\Company;
 use App\Models\Contact;
 use App\Models\Expense;
 use App\Models\JournalEntry;
+use App\Models\TaxCode;
 use App\Models\Transfer;
 use App\Models\User;
+use App\Support\Access\Grant;
 use Livewire\Livewire;
 
 beforeEach(function () {
@@ -117,6 +122,47 @@ it('splits a line through the modal', function () {
         ->and(JournalEntry::count())->toBe(1);
 });
 
+it('keeps the split dialog working while an amount is being typed', function () {
+    $line = reviewLine(10000);
+
+    Livewire::test('pages::banking.review', ['company' => $this->company])
+        ->call('openSplit', $line->id)
+        ->set('splits.0.account_id', $this->income->id)
+        ->set('splits.0.amount', '12.')
+        ->assertOk()
+        ->assertSeeText('Allocated 0.00 of 100.00')
+        ->set('splits.0.amount', '12.5')
+        ->assertSeeText('Allocated 12.50 of 100.00');
+});
+
+it('refuses a split amount it cannot read, on its line, and posts nothing', function () {
+    $line = reviewLine(10000);
+
+    $page = Livewire::test('pages::banking.review', ['company' => $this->company])
+        ->call('openSplit', $line->id)
+        ->set('splits', [
+            ['account_id' => $this->income->id, 'amount' => '100.00'],
+            ['account_id' => $this->income->id, 'amount' => '4o.00'],
+        ])
+        ->call('saveSplit')
+        ->assertHasErrors(['splits.1.amount'])
+        ->assertHasNoErrors(['splits.0.amount'])
+        ->assertSeeText('Enter a valid amount, e.g. 100.00.')
+        ->assertSet('splittingLineId', $line->id);
+
+    expect($line->fresh()->match_status)->toBe(StatementLineMatchStatus::Unmatched)
+        ->and(JournalEntry::count())->toBe(0);
+
+    $page->call('removeSplit', 1)
+        ->assertHasNoErrors()
+        ->call('saveSplit')
+        ->assertHasNoErrors()
+        ->assertSet('splittingLineId', null);
+
+    expect($line->fresh()->match_status)->toBe(StatementLineMatchStatus::Created)
+        ->and(JournalEntry::count())->toBe(1);
+});
+
 it('bulk-categorizes selected lines in one pass', function () {
     $a = reviewLine(10000);
     $b = reviewLine(20000);
@@ -211,4 +257,46 @@ it('bulk categorize can name a vendor, recording outflows as expenses to them', 
         ->and($out->fresh()->createdJournalEntry->source_type)->toBe(Expense::class)
         ->and($in->fresh()->createdJournalEntry->source_type)->toBe(BankStatementImport::class)
         ->and($in->fresh()->createdJournalEntry->lines()->where('account_id', $this->expense->id)->value('contact_id'))->toBe($vendor->id);
+});
+
+dataset('line choices', [
+    'bill' => ['lineBill', 'suggested_bill_allocations', [['bill_id' => 1, 'amount_cents' => 5000]]],
+    'invoice' => ['lineInvoice', 'suggested_invoice_allocations', [['invoice_id' => 1, 'amount_cents' => 5000]]],
+    'tax' => ['lineTax', 'suggested_tax_code_id', null],
+]);
+
+it('keeps a line\'s bill, invoice and tax choices to members who may modify banking', function (string $property, string $column, ?array $held) {
+    $held ??= TaxCode::query()->usableForPurchases()->firstOrFail()->id;
+    $line = reviewLine(-5000);
+    $line->forceFill([$column => $held])->save();
+    $empty = $property === 'lineTax' ? [] : '';
+
+    $as = fn (PermissionAction ...$actions) => Livewire::actingAs(grantedMember($this->company, [Activity::Banking->value => Grant::partial(...$actions)]))
+        ->test('pages::banking.review', ['company' => $this->company]);
+
+    $as(PermissionAction::View)->assertOk()->set("{$property}.{$line->id}", $empty)->assertForbidden();
+    expect($line->fresh()->{$column})->toBe($held);
+
+    // The whole array at once is the same change.
+    $as(PermissionAction::View)->set($property, [$line->id => $empty])->assertForbidden();
+    expect($line->fresh()->{$column})->toBe($held);
+
+    $as(PermissionAction::View, PermissionAction::Modify)->set("{$property}.{$line->id}", $empty)->assertOk();
+    expect($line->fresh()->{$column})->toBeNull();
+})->with('line choices');
+
+it('lets a member who may only create build an import, but not change its lines once committed', function () {
+    $this->import->forceFill(['status' => BankStatementImportStatus::Ready->value])->save();
+    $line = reviewLine(-5000);
+    $page = Livewire::actingAs(grantedMember($this->company, [Activity::Banking->value => Grant::partial(PermissionAction::View, PermissionAction::Create)]))
+        ->test('pages::banking.import', ['company' => $this->company])
+        ->set('account_id', $this->bank->id)
+        ->set('importId', $this->import->id);
+
+    $page->set("lineCategory.{$line->id}", $this->expense->id)->assertOk();
+    expect($line->fresh()->suggested_account_id)->toBe($this->expense->id);
+
+    $this->import->forceFill(['status' => BankStatementImportStatus::Committed->value])->save();
+    $page->set("lineCategory.{$line->id}", '')->assertForbidden();
+    expect($line->fresh()->suggested_account_id)->toBe($this->expense->id);
 });

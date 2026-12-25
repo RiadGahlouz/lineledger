@@ -12,6 +12,8 @@ use App\Services\Reconciliation\BankReconciliationService;
 use App\Services\Reporting\CsvExporter;
 use App\Services\Reporting\PdfExporter;
 use App\Services\Reporting\XlsxExporter;
+use App\Support\Access\CurrentViewer;
+use App\Support\Access\PayrollDetail;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Computed;
@@ -48,6 +50,11 @@ new #[Title('Reconciliation detail')] class extends Component {
      * account's currency (`reconcile_amount_cents`) and whether it counted as
      * zero for want of one (`reconcile_amount_missing`); the totals add those up.
      *
+     * Each also carries its text (`reconcile_memo`), which the page and all three
+     * downloads show. Someone who can't open pay runs gets "Payroll" there for a
+     * payroll line, with no link to its entry, as in the bank register
+     * (PayrollDetail).
+     *
      * @return array{
      *   payments: \Illuminate\Support\Collection<int, JournalLine>,
      *   deposits: \Illuminate\Support\Collection<int, JournalLine>,
@@ -67,11 +74,15 @@ new #[Title('Reconciliation detail')] class extends Component {
             ->sortBy(fn ($l) => [$l->journalEntry->entry_date->format('Y-m-d'), $l->id])
             ->values();
 
-        $side = function (string $side) use ($lines, $amounts) {
+        $viewer = CurrentViewer::permissions($this->company);
+
+        $side = function (string $side) use ($lines, $amounts, $viewer) {
             return $lines->filter(fn (JournalLine $l) => $amounts->isOnSide($l, $side))
-                ->each(function (JournalLine $l) use ($amounts, $side): void {
+                ->each(function (JournalLine $l) use ($amounts, $side, $viewer): void {
                     $l->setAttribute('reconcile_amount_cents', $amounts->sideCents($l, $side));
                     $l->setAttribute('reconcile_amount_missing', $amounts->isMissing($l));
+                    $l->setAttribute('reconcile_memo', PayrollDetail::lineMemo($l, $viewer));
+                    $l->setAttribute('payroll_withheld', PayrollDetail::hidesEntry($l->journalEntry, $viewer));
                 })
                 ->values();
         };
@@ -160,7 +171,7 @@ new #[Title('Reconciliation detail')] class extends Component {
 
         $rows->push(['Statement date', $rec->statement_date->toDateString()]);
         $rows->push(['Status', $rec->status->label()]);
-        $rows->push(['Completed at', $rec->completed_at?->toDateTimeString() ?? '']);
+        $rows->push(['Completed at', $this->company->localTime($rec->completed_at) ?? '']);
         $rows->push(['Completed by', $rec->completedBy?->name ?? '']);
         $rows->push([]);
         $rows->push(['Summary']);
@@ -181,7 +192,7 @@ new #[Title('Reconciliation detail')] class extends Component {
             $rows->push([
                 $line->journalEntry->entry_date->toDateString(),
                 $line->journalEntry->entry_no,
-                $line->memo ?? $line->journalEntry->memo,
+                $line->reconcile_memo,
                 '',
                 '',
                 CsvExporter::cents((int) $line->reconcile_amount_cents),
@@ -197,7 +208,7 @@ new #[Title('Reconciliation detail')] class extends Component {
             $rows->push([
                 $line->journalEntry->entry_date->toDateString(),
                 $line->journalEntry->entry_no,
-                $line->memo ?? $line->journalEntry->memo,
+                $line->reconcile_memo,
                 '',
                 '',
                 CsvExporter::cents((int) $line->reconcile_amount_cents),
@@ -265,10 +276,10 @@ new #[Title('Reconciliation detail')] class extends Component {
                     ← {{ __('Back to reconciliations') }}
                 </a>
             </div>
-            <flux:heading size="xl" level="1" class="mt-1">{{ __('Reconciliation') }} #{{ $rec->id }}</flux:heading>
+            <flux:heading size="xl" level="1" class="mt-1">{{ __('Bank reconciliation') }}</flux:heading>
             <flux:subheading>
                 {{ $rec->account?->code }} — {{ $rec->account?->displayName() }}
-                · {{ __('Statement') }} {{ $rec->statement_date->toFormattedDateString() }}
+                · {{ __('Statement') }} {{ $rec->statement_date->isoFormat('ll') }}
             </flux:subheading>
             @if ($foreignCurrency)
                 <flux:text class="mt-1 text-sm" data-test="account-currency-notice">{{ __('Amounts are in :currency, the currency of this account and its statements.', ['currency' => $foreignCurrency]) }}</flux:text>
@@ -347,7 +358,7 @@ new #[Title('Reconciliation detail')] class extends Component {
         </div>
         <div class="rounded-lg border border-border p-3">
             <flux:text class="text-muted-foreground">{{ __('Completed') }}</flux:text>
-            <div class="text-sm">{{ $rec->completed_at?->toDateTimeString() ?? '—' }}</div>
+            <div class="text-sm">{{ $company->localTime($rec->completed_at) ?? '—' }}</div>
             <div class="text-xs text-muted-foreground">{{ $rec->completedBy?->name }}</div>
         </div>
         <div class="rounded-lg border border-border p-3">
@@ -382,9 +393,13 @@ new #[Title('Reconciliation detail')] class extends Component {
                             <tr>
                                 <td class="px-3 py-2 whitespace-nowrap">{{ $line->journalEntry->entry_date->toDateString() }}</td>
                                 <td class="px-3 py-2 font-mono text-xs">
-                                    <a href="{{ route('journal.show', ['company' => $company->slug, 'entry' => $line->journalEntry->id]) }}" wire:navigate class="underline">{{ $line->journalEntry->entry_no }}</a>
+                                    @if ($line->payroll_withheld)
+                                        {{ $line->journalEntry->entry_no }}
+                                    @else
+                                        <a href="{{ route('journal.show', ['company' => $company->slug, 'entry' => $line->journalEntry->id]) }}" wire:navigate class="underline">{{ $line->journalEntry->entry_no }}</a>
+                                    @endif
                                 </td>
-                                <td class="px-3 py-2 text-muted-foreground">{{ $line->memo ?? $line->journalEntry->memo }}</td>
+                                <td class="px-3 py-2 text-muted-foreground">{{ $line->reconcile_memo }}</td>
                                 <td class="px-3 py-2 text-right font-mono whitespace-nowrap">
                                     @if ($line->reconcile_amount_missing)
                                         <flux:icon name="exclamation-triangle" variant="micro" class="inline size-4 text-amber-600" title="{{ __('No :currency amount was recorded for this transaction, so it counts as 0.00 here. Its home value is :amount.', ['currency' => $foreignCurrency, 'amount' => number_format(abs((int) $line->debit_cents - (int) $line->credit_cents) / 100, 2).' '.$company->currency_code]) }}" data-test="missing-account-amount" />

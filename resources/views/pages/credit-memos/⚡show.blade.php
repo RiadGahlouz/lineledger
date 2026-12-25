@@ -240,7 +240,7 @@ new #[Title('Credit memo')] class extends Component {
                 @switch($creditMemo->status->value)
                     @case('draft') <flux:badge color="amber">{{ __('Draft') }}</flux:badge> @break
                     @case('posted') <flux:badge color="blue">{{ __('Posted') }}</flux:badge> @break
-                    @case('void') <flux:badge color="zinc">{{ __('Void') }}</flux:badge> @break
+                    @case('void') <flux:badge color="zinc">{{ \App\Enums\CreditMemoStatus::Void->label() }}</flux:badge> @break
                 @endswitch
 
                 @if ($creditMemo->journal_entry_id)
@@ -348,8 +348,10 @@ new #[Title('Credit memo')] class extends Component {
                 </tr>
             </thead>
             <tbody class="divide-y divide-border">
+                @php $lineAmounts = \App\Support\Sales\DocumentLineSequence::amounts($creditMemo->lines); @endphp
+                @php $lineTotals = \App\Support\Sales\DocumentLineSequence::amounts($creditMemo->lines, withTax: true); @endphp
                 @foreach ($creditMemo->lines as $line)
-                    <tr>
+                    <tr @class(['font-semibold' => \App\Support\Sales\LineDisplay::isSubtotal($line)])>
                         @if ($fieldVisibility['item_column'])
                             <td class="px-4 py-2 text-muted-foreground">{{ optional($line->item)->name }}</td>
                         @endif
@@ -359,12 +361,12 @@ new #[Title('Credit memo')] class extends Component {
                                 <div class="text-xs text-muted-foreground">{{ __('Service date') }}: {{ $line->service_date->toDateString() }}</div>
                             @endif
                         </td>
-                        <td class="px-4 py-2 text-muted-foreground">{{ optional($line->account)->code }} — {{ optional($line->account)->name }}</td>
+                        <td class="px-4 py-2 text-muted-foreground">@if ($line->account){{ $line->account->code }} — {{ $line->account->displayName() }}@endif</td>
                         @if ($fieldVisibility['qty_column'])
-                            <td class="px-4 py-2 text-right">{{ rtrim(rtrim((string) $line->quantity, '0'), '.') }}</td>
+                            <td class="px-4 py-2 text-right">{{ \App\Support\Sales\LineDisplay::quantity($line, fn ($q) => rtrim(rtrim((string) $q, '0'), '.')) }}</td>
                         @endif
                         <td class="px-4 py-2 text-right font-mono">
-                            {{ number_format($line->unit_price_cents / 100, 2) }}
+                            {{ \App\Support\Sales\LineDisplay::rate($line, fn ($c) => number_format($c / 100, 2)) }}
                             @if ($line->line_discount_cents)
                                 <div class="text-xs text-muted-foreground">{{ __('less :amt disc', ['amt' => number_format($line->line_discount_cents / 100, 2)]) }}</div>
                             @endif
@@ -377,14 +379,22 @@ new #[Title('Credit memo')] class extends Component {
                                 @endif
                             </td>
                         @endif
-                        <td class="px-4 py-2 text-right font-mono">{{ number_format($line->line_subtotal_cents / 100, 2) }}</td>
-                        <td class="px-4 py-2 text-right font-mono">
-                            {{ number_format($line->line_tax_cents / 100, 2) }}
+                        <td class="px-4 py-2 text-right font-mono">{{ number_format($lineAmounts[$loop->index] / 100, 2) }}</td>
+                        <td class="px-4 py-2 text-right font-mono" data-test="line-tax-amount">
+                            @if (\App\Support\Sales\LineDisplay::isSubtotal($line))
+                                {{-- A Subtotal stores no tax of its own: show the tax of the lines it adds up. --}}
+                                {{ number_format(($lineTotals[$loop->index] - $lineAmounts[$loop->index]) / 100, 2) }}
+                            @else
+                                {{ number_format($line->line_tax_cents / 100, 2) }}
+                            @endif
                             @if ($line->secondary_tax_cents)
                                 <span class="block">{{ number_format($line->secondary_tax_cents / 100, 2) }}</span>
                             @endif
+                            @if ($line->tax_override_cents !== null || $line->secondary_tax_override_cents !== null)
+                                <span class="block text-xs text-muted-foreground" data-test="line-tax-as-charged">{{ __('as charged') }}</span>
+                            @endif
                         </td>
-                        <td class="px-4 py-2 text-right font-mono">{{ number_format($line->line_total_cents / 100, 2) }}</td>
+                        <td class="px-4 py-2 text-right font-mono">{{ number_format($lineTotals[$loop->index] / 100, 2) }}</td>
                     </tr>
                 @endforeach
             </tbody>
@@ -414,6 +424,9 @@ new #[Title('Credit memo')] class extends Component {
             </tfoot>
         </table>
     </div>
+    @if ($creditMemo->prices_include_tax)
+        <flux:text class="mt-2 text-sm text-muted-foreground" data-test="prices-include-tax-note">{{ __('Prices include tax.') }}</flux:text>
+    @endif
 
     @if ($creditMemo->isForeignCurrency())
         <x-document-exchange-rate
@@ -456,12 +469,12 @@ new #[Title('Credit memo')] class extends Component {
                 <flux:text class="text-sm text-muted-foreground">
                     {{ __('Refunded :refunded of :total', [
                         'refunded' => number_format($creditMemo->refundedCents() / 100, 2),
-                        'total' => number_format($creditMemo->total_cents / 100, 2),
+                        'total' => number_format($creditMemo->total_cents / 100, 2).($creditMemo->isForeignCurrency() ? ' '.mb_strtoupper((string) $creditMemo->currency_code) : ''),
                     ]) }}
                 </flux:text>
             </div>
 
-            <x-customer-refund.list :company="$company" :cheques="$this->refundCheques" :receipts="$this->refundReceipts" />
+            <x-customer-refund.list :company="$company" :cheques="$this->refundCheques" :receipts="$this->refundReceipts" :show-currency="$creditMemo->isForeignCurrency()" />
         </div>
     @endif
 
@@ -471,7 +484,19 @@ new #[Title('Credit memo')] class extends Component {
         :bank-accounts="$this->refundBankAccounts"
         :deposit-accounts="$this->refundDepositAccounts"
         :payment-methods="$this->refundPaymentMethods"
-    />
+        :currency="$this->exchangeRateCurrency()"
+        :home="$company->currency_code"
+    >
+        @if ($this->exchangeRateCurrency() !== null)
+            <x-exchange-rate-field
+                :currency="$this->exchangeRateCurrency()"
+                :home="$company->currency_code"
+                :rate="$fx_rate"
+                :amount-cents="$this->refundAmountCents()"
+                :on-file="$fxRateOnFile"
+            />
+        @endif
+    </x-customer-refund.modal>
 
     <div class="mt-6 space-y-3 rounded-lg border border-border p-4" data-test="credit-memo-attachments">
         <flux:heading size="sm">{{ __('Attachments') }}</flux:heading>

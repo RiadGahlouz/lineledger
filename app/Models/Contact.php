@@ -3,7 +3,10 @@
 namespace App\Models;
 
 use App\Concerns\BelongsToCompany;
+use App\Concerns\HasRowVersion;
+use App\Concerns\RecordsApiTombstones;
 use App\Enums\AccountSubtype;
+use App\Enums\PortalAudience;
 use App\Support\Access\ContactSignIn;
 use App\Support\Locales;
 use Illuminate\Auth\Authenticatable as AuthenticatableTrait;
@@ -27,7 +30,7 @@ use Illuminate\Support\Facades\DB;
     'is_customer', 'is_vendor', 'is_employee', 'is_donor', 'donor_type', 'is_member', 'is_other_name',
     'billing_line1', 'billing_line2', 'billing_city', 'billing_region', 'billing_postal_code', 'billing_country',
     'shipping_line1', 'shipping_line2', 'shipping_city', 'shipping_region', 'shipping_postal_code', 'shipping_country',
-    'default_terms_id', 'default_tax_code_id', 'default_income_account_id', 'default_expense_account_id',
+    'default_terms_id', 'default_tax_code_id', 'default_secondary_tax_code_id', 'default_income_account_id', 'default_expense_account_id',
     'preferred_payment_method_id', 'credit_limit_cents',
     'currency_code',
     'locale',
@@ -35,7 +38,7 @@ use Illuminate\Support\Facades\DB;
 ])]
 class Contact extends Model implements AuthenticatableContract, HasLocalePreference
 {
-    use AuthenticatableTrait, BelongsToCompany, HasFactory, Notifiable, SoftDeletes;
+    use AuthenticatableTrait, BelongsToCompany, HasFactory, HasRowVersion, Notifiable, RecordsApiTombstones, SoftDeletes;
 
     /**
      * The optional employee-portal password hash must never leak through
@@ -124,6 +127,17 @@ class Contact extends Model implements AuthenticatableContract, HasLocalePrefere
     }
 
     /**
+     * Whether the contact is one of the people the given portal is for.
+     */
+    public function belongsToPortal(PortalAudience $audience): bool
+    {
+        return match ($audience) {
+            PortalAudience::Customer => (bool) $this->is_customer,
+            PortalAudience::Employee => (bool) $this->is_employee,
+        };
+    }
+
+    /**
      * QuickBooks-style "Other names": one-time payees that are not a customer,
      * vendor or employee. Backs the Settings → Lists page and the payee picker.
      *
@@ -142,6 +156,30 @@ class Contact extends Model implements AuthenticatableContract, HasLocalePrefere
     public function hasDirectoryRole(): bool
     {
         return (bool) $this->is_customer || (bool) $this->is_vendor || (bool) $this->is_employee;
+    }
+
+    /**
+     * What a form's Account no. box stores: the text without the space around
+     * it, or null when the box is empty. A plain 0 is kept (`?: null` would
+     * drop it): an online store can hand that out as a customer number.
+     */
+    public static function accountNoFrom(?string $typed): ?string
+    {
+        $typed = trim((string) $typed);
+
+        return $typed !== '' ? $typed : null;
+    }
+
+    /**
+     * The memo a payment to this contact starts from: the organization's account
+     * number with them as a supplier, which prints on the cheque. Only a vendor
+     * has one. On a customer the same column holds the organization's own
+     * reference for them (their ID in an online store), which must never go on
+     * a payment; a contact who is both has a single number, and it is offered.
+     */
+    public function paymentMemoDefault(): ?string
+    {
+        return $this->is_vendor && $this->account_no ? (string) $this->account_no : null;
     }
 
     /**
@@ -287,12 +325,14 @@ class Contact extends Model implements AuthenticatableContract, HasLocalePrefere
 
     /**
      * Whether this contact's transacting currency can still be changed: only
-     * while it has no invoices, bills, receipts, or payments on the books.
+     * while it has no invoices, bills, credits, receipts, or payments on the books.
      */
     public function canChangeCurrency(): bool
     {
         return ! $this->invoices()->exists()
             && ! $this->bills()->exists()
+            && ! $this->creditMemos()->exists()
+            && ! $this->vendorCredits()->exists()
             && ! $this->customerReceipts()->exists()
             && ! $this->billPayments()->exists();
     }
@@ -322,7 +362,7 @@ class Contact extends Model implements AuthenticatableContract, HasLocalePrefere
             ->where('jl.contact_id', $this->id)
             ->sum(DB::raw('jl.debit_cents - jl.credit_cents'));
 
-        $this->forceFill(['ar_balance_cents' => $balance])->saveQuietly();
+        $this->cacheBalance('ar_balance_cents', $balance);
 
         return $balance;
     }
@@ -351,9 +391,19 @@ class Contact extends Model implements AuthenticatableContract, HasLocalePrefere
             ->where('jl.contact_id', $this->id)
             ->sum(DB::raw('jl.credit_cents - jl.debit_cents'));
 
-        $this->forceFill(['ap_balance_cents' => $balance])->saveQuietly();
+        $this->cacheBalance('ap_balance_cents', $balance);
 
         return $balance;
+    }
+
+    /**
+     * Store a recomputed balance without moving updated_at: a customer being
+     * invoiced is not a change to the customer, so it mustn't put them in the
+     * API's `updated_since` feed (row_version ignores it too).
+     */
+    private function cacheBalance(string $column, int $cents): void
+    {
+        static::withoutTimestamps(fn () => $this->forceFill([$column => $cents])->saveQuietly());
     }
 
     /**
@@ -405,5 +455,15 @@ class Contact extends Model implements AuthenticatableContract, HasLocalePrefere
     public function preferredLocale(): string
     {
         return Locales::forDocument($this, $this->company);
+    }
+
+    /**
+     * Cached balances, recomputed from the ledger, don't move row_version.
+     *
+     * @return list<string>
+     */
+    public function rowVersionIgnores(): array
+    {
+        return ['ar_balance_cents', 'ap_balance_cents', 'remember_token'];
     }
 }

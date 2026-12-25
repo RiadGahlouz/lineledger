@@ -29,13 +29,13 @@
         }
     </style>
 
-    <title>Authorize Application - {{ config('app.name', 'MCP Server') }}</title>
+    <title>{{ __('Authorize application') }} - {{ config('app.name', 'MCP Server') }}</title>
 
     <link rel="icon" type="image/png" href="/favicon-96x96.png" sizes="96x96" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="shortcut icon" href="/favicon.ico" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <meta name="apple-mobile-web-app-title" content="Authorize MCP" />
+    <meta name="apple-mobile-web-app-title" content="{{ __('Authorize MCP') }}" />
     <link rel="manifest" href="/site.webmanifest" />
 
     <link rel="preconnect" href="https://fonts.bunny.net">
@@ -58,11 +58,11 @@
                 </div>
 
                 <h3 class="text-2xl font-semibold leading-none tracking-tight text-center">
-                    Authorize {{ $client->name }}
+                    {{ __('Authorize :client', ['client' => $client->name]) }}
                 </h3>
 
                 <p class="text-sm text-muted-foreground text-center">
-                    This application will be able to:<br/>Use available MCP functionality.
+                    {{ __('This application will be able to:') }}<br/>{{ __('Use available MCP functionality.') }}
                 </p>
             </div>
 
@@ -70,14 +70,51 @@
             <div class="p-6 pt-0 space-y-4">
                 <!-- User Info -->
                 <div class="rounded-lg border p-4 bg-muted/50">
-                    <p class="text-sm text-muted-foreground mb-2">Logged in as:</p>
+                    <p class="text-sm text-muted-foreground mb-2">{{ __('Logged in as:') }}</p>
                     <p class="font-medium">{{ $user->email }}</p>
+                </div>
+
+                <!-- Where the person, and the access, go -->
+                @php
+                    $redirectUri = (string) ($request->query('redirect_uri') ?: ($client->redirect_uris[0] ?? ''));
+                    $redirect = parse_url($redirectUri) ?: [];
+                    $destination = ($redirect['host'] ?? '').(isset($redirect['port']) ? ':'.$redirect['port'] : '');
+
+                    if (! in_array($redirect['scheme'] ?? '', ['http', 'https'], true)) {
+                        $destination = ($redirect['scheme'] ?? '').'://'.$destination;
+                    }
+
+                    $organizations = $user->companies()->orderBy('name')->pluck('name');
+                @endphp
+                <div class="rounded-lg border p-4 bg-muted/50">
+                    <p class="text-sm text-muted-foreground mb-2">{{ __('You will be sent to:') }}</p>
+                    <p class="font-medium break-all" data-test="oauth-destination">{{ $destination }}</p>
+                    <p class="text-sm text-muted-foreground mt-2">{{ __('The application chose its own name. Authorize it only if you recognize this address and started this connection yourself.') }}</p>
+                </div>
+
+                <!-- What it reaches -->
+                <div class="space-y-2">
+                    <p class="text-sm font-medium">{{ __('Access you are giving:') }}</p>
+                    <p class="text-sm text-muted-foreground">
+                        {{ __('It can read the books of every organization you belong to, including any you join later, as far as your role in each allows.') }}
+                        @if (config('mcp.write_enabled'))
+                            {{ __('In an organization that turns on AI assistant writes, it can also create invoices, bills, expenses and journal entries your role allows.') }}
+                        @endif
+                    </p>
+                    @if ($organizations->isNotEmpty())
+                        <p class="text-sm text-muted-foreground">{{ __('Your organizations now:') }}</p>
+                        <ul class="list-disc ps-5 text-sm max-h-40 overflow-y-auto" data-test="oauth-organizations">
+                            @foreach ($organizations as $organization)
+                                <li class="break-words">{{ $organization }}</li>
+                            @endforeach
+                        </ul>
+                    @endif
                 </div>
 
                 <!-- Scopes / Permissions -->
                 @if(count($scopes) > 0)
                     <div class="space-y-2">
-                        <p class="text-sm font-medium">Permissions:</p>
+                        <p class="text-sm font-medium">{{ __('Permissions:') }}</p>
 
                         <ul class="space-y-2">
                             @foreach($scopes as $scope)
@@ -86,7 +123,8 @@
                                         <div class="h-1.5 w-1.5 rounded-full bg-primary"></div>
                                     </div>
                                     <span class="text-sm text-muted-foreground">
-                                        {{ $scope->description }}
+                                        {{-- laravel/mcp names its one scope in English. --}}
+                                        {{ $scope->id === 'mcp:use' ? __('Use MCP server') : __($scope->description) }}
                                     </span>
                                 </li>
                             @endforeach
@@ -108,7 +146,7 @@
                         <svg class="mr-2 h-4 w-4" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
                         </svg>
-                        Cancel
+                        {{ __('Cancel') }}
                     </button>
                 </form>
 
@@ -119,7 +157,7 @@
                     <input type="hidden" name="client_id" value="{{ $client->id }}">
                     <input type="hidden" name="auth_token" value="{{ $authToken }}">
                     <button type="submit" class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-primary text-primary-foreground hover:bg-primary/90 h-10 px-4 py-2 w-full" id="authorizeButton">
-                        <span id="authorizeText">Authorize</span>
+                        <span id="authorizeText">{{ __('Authorize') }}</span>
 
                         <svg id="loadingSpinner" class="animate-spin -ml-1 mr-3 h-4 w-4 text-white hidden" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                             <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
@@ -142,7 +180,7 @@
         form.addEventListener('submit', function(e) {
             // Show loading state...
             button.disabled = true;
-            authorizeText.textContent = 'Authorizing...';
+            authorizeText.textContent = {{ Js::from(__('Authorizing…')) }};
             loadingSpinner.classList.remove('hidden');
 
             // After form submission, watch for redirect and close window...

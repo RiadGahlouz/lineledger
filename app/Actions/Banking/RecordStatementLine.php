@@ -15,6 +15,7 @@ use App\Models\Bill;
 use App\Models\Contact;
 use App\Models\JournalEntry;
 use App\Models\TaxCode;
+use App\Services\Banking\Import\KnownTransactions;
 use App\Services\Banking\Import\OpenBillMatcher;
 use App\Services\Banking\Import\OpenInvoiceMatcher;
 use App\Services\Banking\StatementLineCategoryGuard;
@@ -51,7 +52,9 @@ use Illuminate\Support\Facades\DB;
  * amount_includes_tax), so the payment leg still equals the statement to the cent.
  *
  * A line that is a possible match to an entry already in the books is refused
- * until someone confirms or rejects the match ({@see ResolvePossibleMatch}).
+ * until someone confirms or rejects the match ({@see ResolvePossibleMatch}), and
+ * so is one that another statement already brought into the books
+ * ({@see KnownTransactions}).
  *
  * The amount is in the bank account's currency. On a foreign-currency account
  * every path books home cents at the transaction date's rate and keeps the
@@ -73,6 +76,7 @@ final class RecordStatementLine
         private readonly OpenInvoiceMatcher $invoices,
         private readonly StatementLineCategoryGuard $categories,
         private readonly StatementLineCurrencyGuard $currencyGuard,
+        private readonly KnownTransactions $known,
     ) {}
 
     /**
@@ -92,11 +96,15 @@ final class RecordStatementLine
         ?array $invoiceAllocations = null,
     ): JournalEntry {
         return DB::transaction(function () use ($line, $accountId, $contactId, $billId, $rememberVendorDefault, $taxCodeId, $secondaryTaxCodeId, $billAllocations, $invoiceAllocations): JournalEntry {
+            // Somebody else may have added it since it was read.
+            $this->known->lock($line);
+
             if ($line->created_journal_entry_id !== null) {
                 throw new PostingValidationException(__('This transaction has already been added to your books.'));
             }
 
             $line->ensureNotPossibleMatch();
+            $this->known->ensureNotInBooks($line);
 
             /** @var Account $account */
             $account = $line->account()->firstOrFail();
@@ -143,7 +151,7 @@ final class RecordStatementLine
                 $entry = $this->recordExpense($line, $account, $contact, $this->requireCategory($account, $accountId), $primaryTax, $secondaryTax);
 
                 if ($rememberVendorDefault && $contact !== null) {
-                    $this->rememberVendorDefaults($contact, (int) $accountId, $primaryTax);
+                    $this->rememberVendorDefaults($contact, (int) $accountId, $primaryTax, $secondaryTax);
                 }
             } else {
                 $entry = $this->journalEntry->handle($line, $this->requireCategory($account, $accountId), $contact?->id);
@@ -355,7 +363,7 @@ final class RecordStatementLine
      * just used, so the next line for them pre-fills them (see
      * CategorySuggester::fromContact()). Existing defaults are never overwritten.
      */
-    private function rememberVendorDefaults(Contact $contact, int $accountId, ?TaxCode $primaryTax): void
+    private function rememberVendorDefaults(Contact $contact, int $accountId, ?TaxCode $primaryTax, ?TaxCode $secondaryTax): void
     {
         $changes = [];
 
@@ -374,10 +382,13 @@ final class RecordStatementLine
 
         if ($primaryTax !== null && $contact->default_tax_code_id === null) {
             $changes['default_tax_code_id'] = $primaryTax->id;
+            $changes['default_secondary_tax_code_id'] = $secondaryTax?->id;
         }
 
         if ($changes !== []) {
             $contact->forceFill($changes)->saveQuietly();
+            // A quiet save skips the event that moves row_version.
+            $contact->bumpRowVersion();
         }
     }
 

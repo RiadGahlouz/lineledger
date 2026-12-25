@@ -161,6 +161,8 @@ new #[Title('For Review')] class extends Component {
 
     public function updatedLineBill(mixed $value, int|string|null $key = null): void
     {
+        $this->authorizeStatementLineChange();
+
         foreach ($this->updatedKeys('lineBill', $key) as $lineId) {
             $this->applyLineBill((int) $lineId, $this->lineBill[$lineId] ?? null);
         }
@@ -440,11 +442,13 @@ new #[Title('For Review')] class extends Component {
         }
 
         if ($line->isOutflow() && array_filter($this->lineTaxIds($line)) === []) {
-            $taxCodeId = $suggestion?->taxCodeId ?? $suggester->defaultTaxCodeFor((int) $line->company_id, (int) $contact->id);
+            [$taxCodeId, $secondaryTaxCodeId] = $suggestion?->taxCodeId !== null
+                ? [$suggestion->taxCodeId, $suggestion->secondaryTaxCodeId]
+                : $suggester->defaultTaxCodesFor((int) $line->company_id, (int) $contact->id);
 
             if ($taxCodeId !== null) {
-                $this->lineTax[$lineId] = [$taxCodeId];
-                $line->forceFill(['suggested_tax_code_id' => $taxCodeId, 'suggested_secondary_tax_code_id' => $suggestion?->secondaryTaxCodeId])->save();
+                $this->lineTax[$lineId] = array_values(array_filter([$taxCodeId, $secondaryTaxCodeId]));
+                $line->forceFill(['suggested_tax_code_id' => $taxCodeId, 'suggested_secondary_tax_code_id' => $secondaryTaxCodeId])->save();
                 $this->lineHint[$lineId] = match (true) {
                     $accountPrefilled => __("Pre-filled from :name's default account and tax.", ['name' => $contact->display_name]),
                     isset($this->lineHint[$lineId]) => $this->lineHint[$lineId].' '.__('Tax pre-filled from their default.'),
@@ -789,6 +793,7 @@ new #[Title('For Review')] class extends Component {
 
     public function removeSplit(int $index): void
     {
+        $this->forgetSplitErrors(); // the rows below move up a place
         unset($this->splits[$index]);
         $this->splits = array_values($this->splits);
     }
@@ -801,6 +806,18 @@ new #[Title('For Review')] class extends Component {
         if ($line === null) {
             $this->cancelSplit();
 
+            return;
+        }
+
+        $this->forgetSplitErrors();
+
+        foreach ($this->splits as $i => $s) {
+            if (trim((string) $s['amount']) !== '' && Money::tryFromString((string) $s['amount']) === null) {
+                $this->addError("splits.{$i}.amount", __('Enter a valid amount, e.g. 100.00.'));
+            }
+        }
+
+        if ($this->getErrorBag()->has('splits.*')) {
             return;
         }
 
@@ -831,10 +848,16 @@ new #[Title('For Review')] class extends Component {
 
     public function cancelSplit(): void
     {
+        $this->forgetSplitErrors();
         $this->splittingLineId = null;
         $this->splits = [];
         $this->splitTargetCents = 0;
         Flux::modal('split-line')->close();
+    }
+
+    private function forgetSplitErrors(): void
+    {
+        $this->resetErrorBag(array_map(fn (int|string $i): string => "splits.{$i}.amount", array_keys($this->splits)));
     }
 
     private function lineForReview(int $lineId): ?BankStatementLine
@@ -937,6 +960,7 @@ new #[Title('For Review')] class extends Component {
                 @forelse ($this->rows as $line)
                     @php
                         $suggested = $line->hasUnconfirmedSuggestion();
+                        $canModify = CurrentViewer::permits(\App\Enums\Activity::Banking, PermissionAction::Modify);
                         $possibleMatch = ! $showExcluded && $line->isPossibleMatch();
                         $contactId = $this->lineContactId($line);
                         $contactName = $contactId ? ($this->contactNames[$contactId] ?? null) : null;
@@ -986,20 +1010,11 @@ new #[Title('For Review')] class extends Component {
                         @else
                         <td class="px-3 py-2 align-top">
                             <x-account-combo model="categories.{{ $line->id }}" options="categories" :live="false" size="sm" class="min-w-[180px]" :placeholder="$categoryPlaceholder" data-test="review-category" />
-                            @if ($line->isOutflow() && ! $showExcluded)
+                            @if ($line->isOutflow() && ! $showExcluded && ! $canModify)
+                                <div class="mt-1 text-xs text-muted-foreground">{{ $this->lineTaxLabel($line) ?: __('No tax') }}</div>
+                            @elseif ($line->isOutflow() && ! $showExcluded)
                                 @php($taxIds = array_values(array_filter($this->lineTaxIds($line))))
-                                <flux:dropdown class="mt-1">
-                                    <flux:button size="xs" variant="outline" icon:trailing="chevron-down" class="font-normal" data-test="review-tax">
-                                        {{ $this->lineTaxLabel($line) ?: __('No tax') }}
-                                    </flux:button>
-                                    <flux:menu>
-                                        <flux:menu.checkbox.group wire:model.live="lineTax.{{ $line->id }}">
-                                            @foreach ($this->purchaseTaxCodes as $code)
-                                                <flux:menu.checkbox value="{{ $code->id }}" :disabled="count($taxIds) === 2 && ! in_array($code->id, $taxIds)" keep-open>{{ $code->label() }}</flux:menu.checkbox>
-                                            @endforeach
-                                        </flux:menu.checkbox.group>
-                                    </flux:menu>
-                                </flux:dropdown>
+                                <x-tax-picker model="lineTax.{{ $line->id }}" :options="$this->purchaseTaxCodes" :selected="$taxIds" size="xs" :full-width="false" :empty="__('No tax')" test="review-tax" class="mt-1" />
                             @endif
                             @if ($suggested)
                                 <div class="mt-1 flex items-start gap-1 text-xs text-muted-foreground" data-test="review-reason">
@@ -1012,7 +1027,7 @@ new #[Title('For Review')] class extends Component {
                             @endif
                             @php($allocationLabel = $this->allocationLabel($line))
                             @if ((($candidates && $candidates->isNotEmpty()) || $allocationLabel) && ! $showExcluded)
-                                <flux:select wire:model.live="lineBill.{{ $line->id }}" size="sm" class="mt-1 min-w-[180px]" data-test="review-record-as">
+                                <flux:select wire:model.live="lineBill.{{ $line->id }}" size="sm" :disabled="! $canModify" class="mt-1 min-w-[180px]" data-test="review-record-as">
                                     <flux:select.option value="">{{ __('Record as expense') }}</flux:select.option>
                                     @if ($allocationLabel)
                                         <flux:select.option value="allocations">{{ $allocationLabel }}</flux:select.option>
@@ -1027,7 +1042,7 @@ new #[Title('For Review')] class extends Component {
                             @php($invoiceLabel = $showExcluded ? null : $this->invoiceAllocationLabel($line))
                             @php($otherInvoices = $showExcluded ? collect() : $this->otherInvoiceCandidates($line))
                             @if ($invoiceLabel || $otherInvoices->isNotEmpty())
-                                <flux:select wire:model.live="lineInvoice.{{ $line->id }}" size="sm" class="mt-1 min-w-[180px]" data-test="review-apply-invoice">
+                                <flux:select wire:model.live="lineInvoice.{{ $line->id }}" size="sm" :disabled="! $canModify" class="mt-1 min-w-[180px]" data-test="review-apply-invoice">
                                     <flux:select.option value="">{{ __('Don’t apply to an invoice') }}</flux:select.option>
                                     @if ($invoiceLabel)
                                         <flux:select.option value="allocations">{{ $invoiceLabel }}</flux:select.option>
@@ -1120,7 +1135,8 @@ new #[Title('For Review')] class extends Component {
 
     {{-- Split modal --}}
     <flux:modal name="split-line" class="md:w-[760px]" wire:close="cancelSplit">
-        @php($splitSum = collect($splits)->sum(fn ($s) => trim((string) $s['amount']) === '' ? 0 : Money::fromString((string) $s['amount'])->cents))
+        {{-- An amount still being typed, such as "12.", counts as nothing until it reads as one. --}}
+        @php($splitSum = collect($splits)->sum(fn ($s) => Money::tryFromString((string) $s['amount'])?->cents ?? 0))
         @php($splitLine = $splittingLineId ? $this->rows->firstWhere('id', $splittingLineId) : null)
         @php($splitIsOutflow = $splitLine !== null && $splitLine->isOutflow())
         <div class="space-y-4">
@@ -1143,23 +1159,13 @@ new #[Title('For Review')] class extends Component {
                 <div class="grid grid-cols-12 gap-2" wire:key="split-{{ $i }}" data-test="split-row">
                     <x-account-combo model="splits.{{ $i }}.account_id" options="categories" :live="false" class="{{ $splitIsOutflow ? 'col-span-5' : 'col-span-7' }}" :placeholder="__('— category —')" data-test="split-account" />
                     @if ($splitIsOutflow)
-                        <flux:dropdown class="col-span-3">
-                            <flux:button variant="outline" icon:trailing="chevron-down" class="w-full justify-between font-normal" data-test="split-tax">
-                                <span class="truncate">{{ $this->purchaseTaxCodes->whereIn('id', $splitTaxIds)->map->label()->implode(', ') ?: __('No tax') }}</span>
-                            </flux:button>
-                            <flux:menu>
-                                <flux:menu.checkbox.group wire:model.live="splits.{{ $i }}.tax_code_ids">
-                                    @foreach ($this->purchaseTaxCodes as $code)
-                                        <flux:menu.checkbox value="{{ $code->id }}" :disabled="count($splitTaxIds) === 2 && ! in_array($code->id, $splitTaxIds)" keep-open>{{ $code->label() }}</flux:menu.checkbox>
-                                    @endforeach
-                                </flux:menu.checkbox.group>
-                            </flux:menu>
-                        </flux:dropdown>
+                        <x-tax-picker model="splits.{{ $i }}.tax_code_ids" :options="$this->purchaseTaxCodes" :selected="$splitTaxIds" :empty="__('No tax')" test="split-tax" class="col-span-3" />
                     @endif
                     <x-amount-input model="splits.{{ $i }}.amount" class="{{ $splitIsOutflow ? 'col-span-3' : 'col-span-4' }}" placeholder="0.00" data-test="split-amount" />
                     <flux:button size="sm" variant="ghost" icon="trash" wire:click="removeSplit({{ $i }})" class="col-span-1" />
                 </div>
             @endforeach
+            <flux:error name="splits" data-test="split-error" />
 
             <div class="flex items-center justify-between text-sm">
                 <flux:button size="sm" variant="ghost" icon="plus" wire:click="addSplit" data-test="split-add">{{ __('Add line') }}</flux:button>

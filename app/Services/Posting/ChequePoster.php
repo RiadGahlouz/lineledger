@@ -7,13 +7,13 @@ use App\Enums\AuditAction;
 use App\Enums\ChequeStatus;
 use App\Exceptions\Posting\AlreadyPostedException;
 use App\Exceptions\Posting\PeriodLockedException;
+use App\Exceptions\Posting\PostingValidationException;
 use App\Exceptions\Posting\UnbalancedJournalException;
 use App\Models\Account;
 use App\Models\Cheque;
 use App\Models\ChequeLine;
-use App\Models\Contact;
+use App\Models\CreditMemo;
 use App\Models\JournalEntry;
-use App\Models\JournalLine;
 use App\Services\Audit\AccountingAuditRecorder;
 use App\Services\Audit\AuditMute;
 use App\Services\Currency\ExchangeRateService;
@@ -50,7 +50,8 @@ class ChequePoster
         protected ExchangeRateService $exchangeRates,
         protected BankReconciliationLockGuard $reconciliationLockGuard,
         protected CustomerRefundGuard $refundGuard,
-        protected InvoiceReconciler $invoiceReconciler,
+        protected RefundedCredit $refundedCredit,
+        protected ControlAccountResolver $controlAccounts,
     ) {}
 
     public function post(Cheque $cheque): JournalEntry
@@ -71,14 +72,14 @@ class ChequePoster
 
             $this->taxLockGuard->ensureNotFiled(
                 (int) $cheque->company_id,
-                $cheque->lines->pluck('tax_code_id')->all(),
+                TaxPeriodLockGuard::codesOn($cheque->lines),
                 CarbonImmutable::parse($cheque->cheque_date),
             );
 
             $cheque->recalculateAmount();
 
             if ($cheque->lines->isEmpty() || $cheque->amount_cents <= 0) {
-                throw new RuntimeException('Cheque has no lines or zero amount; cannot post.');
+                throw PostingValidationException::zeroTotal(__('Cheque has no lines or zero amount; cannot post.'));
             }
 
             $this->refundGuard->assertWithinSource($cheque);
@@ -102,14 +103,6 @@ class ChequePoster
                 'posted_by_user_id' => Auth::id(),
                 'journal_entry_id' => $entry->id,
             ])->save();
-
-            // Any leg on an AR/AP control account moves a contact's sub-ledger,
-            // whose cached balance is derived from the posted GL. Subsumes the old
-            // refund-only case: a credit-memo refund cheque's single line IS the AR
-            // leg. Must run after JournalPoster::post() flipped is_posted.
-            $this->recomputeSubledgerBalances($cheque, $entry->lines);
-
-            $this->releaseRefundedReconciliation($cheque);
 
             $entry = $entry->fresh();
 
@@ -149,11 +142,11 @@ class ChequePoster
             $cheque->loadMissing('lines.taxCode.agency', 'lines.secondaryTaxCode.agency', 'bankAccount', 'company', 'journalEntry.lines');
 
             if (! $cheque->journal_entry_id) {
-                throw new RuntimeException('Cheque has not been posted yet — call post() instead.');
+                throw new RuntimeException(__('Cheque has not been posted yet — call post() instead.'));
             }
 
             if ($cheque->status === ChequeStatus::Void) {
-                throw new RuntimeException('Cannot repost a voided cheque.');
+                throw new RuntimeException(__('Cannot repost a voided cheque.'));
             }
 
             $entry = $cheque->journalEntry;
@@ -163,6 +156,9 @@ class ChequePoster
             $originalEntryDate = CarbonImmutable::parse($entry->entry_date);
             $newEntryDate = CarbonImmutable::parse($cheque->cheque_date);
 
+            // The tax as it was before the edit; as it is now, in the loop.
+            $this->journalPoster->ensureTaxNotFiled($entry, $cheque->replacedTaxCodeIds());
+
             foreach ([$originalEntryDate, $newEntryDate] as $date) {
                 if ($cheque->company->isLockedFor($date)) {
                     throw PeriodLockedException::for($date, CarbonImmutable::parse($lockDate));
@@ -170,7 +166,7 @@ class ChequePoster
 
                 $this->taxLockGuard->ensureNotFiled(
                     (int) $cheque->company_id,
-                    $cheque->lines->pluck('tax_code_id')->all(),
+                    TaxPeriodLockGuard::codesOn($cheque->lines),
                     $date,
                 );
             }
@@ -178,7 +174,7 @@ class ChequePoster
             $cheque->recalculateAmount();
 
             if ($cheque->lines->isEmpty() || $cheque->amount_cents <= 0) {
-                throw new RuntimeException('Cheque has no lines or zero amount; cannot post.');
+                throw PostingValidationException::zeroTotal(__('Cheque has no lines or zero amount; cannot post.'));
             }
 
             $this->refundGuard->assertWithinSource($cheque);
@@ -189,17 +185,12 @@ class ChequePoster
 
             $oldAccountIds = $entry->lines->pluck('account_id')->all();
 
-            // Keep the old line models too: a contact this edit REMOVES still needs
-            // its cache corrected, and $entry->refresh() below swaps the relation
-            // for the rebuilt lines.
-            $oldLines = $entry->lines->all();
-
             $entry->forceFill([
                 'entry_date' => $cheque->cheque_date,
                 'memo' => 'Cheque '.$cheque->cheque_no.' — '.$cheque->payee_name,
             ])->save();
 
-            $entry->lines()->delete();
+            $this->journalPoster->clearLines($entry);
 
             $this->buildChequeLines($cheque, $entry);
 
@@ -214,10 +205,6 @@ class ChequePoster
             foreach (array_unique([...$oldAccountIds, ...$entry->lines->pluck('account_id')->all()]) as $id) {
                 Account::withoutGlobalScopes()->find($id)?->recomputeBalance();
             }
-
-            $this->recomputeSubledgerBalances($cheque, [...$oldLines, ...$entry->lines->all()]);
-
-            $this->releaseRefundedReconciliation($cheque);
 
             $entry = $entry->fresh();
 
@@ -242,31 +229,17 @@ class ChequePoster
         }));
     }
 
-    /**
-     * A refund cheque raises the customer's GL AR. If the credit it pays back
-     * had closed an invoice via "Close settled balance", re-open that invoice,
-     * the way voiding a credit memo does.
-     */
-    protected function releaseRefundedReconciliation(Cheque $cheque): void
-    {
-        $contactId = $cheque->refundSource()?->contact_id;
-
-        if ($contactId !== null) {
-            $this->invoiceReconciler->releaseExcessReconciliation($cheque->company, (int) $contactId);
-        }
-    }
-
     public function void(Cheque $cheque, ?CarbonImmutable $voidDate = null): void
     {
         DB::transaction(fn () => AuditMute::silence(function () use ($cheque, $voidDate) {
             $cheque->loadMissing('journalEntry.lines');
 
             if (! $cheque->journal_entry_id) {
-                throw new RuntimeException('Cheque is not posted.');
+                throw new RuntimeException(__('Cheque is not posted.'));
             }
 
             if ($cheque->status === ChequeStatus::Void) {
-                throw new RuntimeException('Cheque is already voided.');
+                throw new RuntimeException(__('Cheque is already voided.'));
             }
 
             $this->journalPoster->void($cheque->journalEntry, $voidDate, "Void of cheque {$cheque->cheque_no}");
@@ -276,11 +249,6 @@ class ChequePoster
                 'voided_at' => now(),
                 'voided_by_user_id' => Auth::id(),
             ])->save();
-
-            // JournalPoster::void() copies contact_id onto each reversing line and
-            // posts it, so the reversal's contacts are the original's — recompute
-            // from those, now that the reversal is on the books.
-            $this->recomputeSubledgerBalances($cheque, $cheque->journalEntry->lines);
 
             $this->auditRecorder->record(
                 (int) $cheque->company_id,
@@ -300,7 +268,9 @@ class ChequePoster
      * Write the expense + recoverable-tax debits and the bank credit. The cheque's
      * currency is its bank account's currency: a foreign bank converts every leg to
      * home cents at the cheque-date rate and carries the foreign amount as a memo,
-     * with any rounding plugged onto the largest debit leg.
+     * with any rounding plugged onto the largest debit leg. A refund of a
+     * foreign-currency credit memo takes the receivable off at the credit memo's
+     * own rate, and the difference is the realized exchange gain or loss.
      */
     protected function buildChequeLines(Cheque $cheque, JournalEntry $entry): void
     {
@@ -332,9 +302,13 @@ class ChequePoster
 
         $this->applyRoundingPlug($legs, $bankHome);
 
+        // Leg index => the rate it converts at, where that isn't the cheque's own.
+        $refundedMemo = $isForeign ? $this->refundedCredit->foreignMemo($cheque) : null;
+        $legRates = $refundedMemo !== null ? $this->clearRefundedCredit($cheque, $refundedMemo, $legs) : [];
+
         $order = 0;
 
-        foreach ($legs as $leg) {
+        foreach ($legs as $index => $leg) {
             $entry->lines()->create([
                 'account_id' => $leg['account_id'],
                 'debit_cents' => $leg['home'],
@@ -344,7 +318,7 @@ class ChequePoster
                 'line_order' => $order++,
                 'class_id' => $leg['class_id'],
                 'location_id' => $leg['location_id'],
-                ...Currency::lineMemo($currency, $rate, $leg['foreign'], 0),
+                ...Currency::lineMemo($currency, $legRates[$index] ?? $rate, $leg['foreign'], 0),
             ]);
         }
 
@@ -358,89 +332,64 @@ class ChequePoster
             ...Currency::lineMemo($currency, $rate, 0, $totalForeign),
         ]);
 
+        // What a refund paid out beyond the credit it cleared: a debit is a loss,
+        // a credit a gain. The plug has balanced every other cheque.
+        $residual = $refundedMemo !== null ? $bankHome - array_sum(array_column($legs, 'home')) : 0;
+
+        if ($residual !== 0) {
+            $entry->lines()->create([
+                'account_id' => $this->exchangeGainLossAccountId($cheque),
+                'debit_cents' => max($residual, 0),
+                'credit_cents' => max(-$residual, 0),
+                'memo' => 'Realized exchange '.($residual < 0 ? 'gain' : 'loss'),
+                'line_order' => $order++,
+            ]);
+        }
+
         if ($isForeign) {
             $cheque->forceFill(['fx_rate' => $rate, 'home_amount_cents' => $bankHome])->save();
         }
     }
 
     /**
-     * Recompute the cached AR/AP balance of every contact stamped on one of the
-     * given lines' control-account legs.
+     * Bring a refund's receivable legs to what they take off the credit memo's
+     * own credit, at its rate ({@see RefundedCredit}). Returns the rate of each
+     * leg changed, by its index.
      *
-     * Those caches ({@see Contact::recomputeArBalance()}) are derived from the
-     * posted GL, so they must be refreshed after any post / repost / void that
-     * moves a contact's sub-ledger — including for a contact an edit REMOVED,
-     * which is why repost() passes the old and rebuilt lines together.
-     *
-     * @param  iterable<JournalLine>  $lines
+     * @param  list<array{account_id: int, class_id: ?int, location_id: ?int, contact_id: ?int, foreign: int, home: int, memo: ?string}>  $legs
+     * @return array<int, string>
      */
-    protected function recomputeSubledgerBalances(Cheque $cheque, iterable $lines): void
+    protected function clearRefundedCredit(Cheque $cheque, CreditMemo $memo, array &$legs): array
     {
-        $stamped = collect($lines)->filter(fn (JournalLine $line): bool => $line->contact_id !== null);
+        $ar = $this->controlAccounts->resolve($cheque->company, AccountSubtype::AccountsReceivable, $memo->currency_code);
 
-        $sides = $this->subledgerAccountSides(
-            $cheque,
-            $stamped->pluck('account_id')->map(fn ($id): int => (int) $id)->unique()->values()->all(),
+        $receivable = array_filter(
+            $legs,
+            fn (array $leg): bool => $leg['account_id'] === (int) $ar->id && $leg['contact_id'] === (int) $memo->contact_id,
         );
 
-        if ($sides === []) {
-            return;
+        $cleared = $this->refundedCredit->homeCents($memo, $cheque, (int) $ar->id, array_column($receivable, 'foreign'));
+        $rates = [];
+
+        foreach (array_keys($receivable) as $position => $index) {
+            $leg = $legs[$index];
+            $leg['home'] = $cleared[$position];
+            $legs[$index] = $leg;
+            $rates[$index] = (string) $memo->fx_rate;
         }
 
-        /** @var array<string, array{0: string, 1: int}> $work */
-        $work = [];
-
-        foreach ($stamped as $line) {
-            $side = $sides[(int) $line->account_id] ?? null;
-
-            if ($side !== null) {
-                $work[$side.':'.(int) $line->contact_id] = [$side, (int) $line->contact_id];
-            }
-        }
-
-        foreach ($work as [$side, $contactId]) {
-            $contact = Contact::withoutGlobalScopes()
-                ->where('company_id', $cheque->company_id)
-                ->find($contactId);
-
-            if ($contact === null) {
-                continue;
-            }
-
-            $side === 'ar' ? $contact->recomputeArBalance() : $contact->recomputeApBalance();
-        }
+        return $rates;
     }
 
-    /**
-     * Which of the given accounts are AR / AP control accounts. Matched by
-     * subtype across every currency — the same definition
-     * {@see Contact::recomputeArBalance()} sums over, so the cache and the
-     * trigger to refresh it can never disagree.
-     *
-     * @param  list<int>  $accountIds
-     * @return array<int, string> account id => 'ar'|'ap'
-     */
-    protected function subledgerAccountSides(Cheque $cheque, array $accountIds): array
+    protected function exchangeGainLossAccountId(Cheque $cheque): int
     {
-        if ($accountIds === []) {
-            return [];
+        $accountId = $cheque->company->exchange_gain_loss_account_id;
+
+        if ($accountId === null) {
+            throw new RuntimeException(__('Organization :company has no Exchange Gain/Loss account; enable a foreign currency first.', ['company' => $cheque->company_id]));
         }
 
-        $sides = [];
-
-        foreach (['ar' => AccountSubtype::AccountsReceivable, 'ap' => AccountSubtype::AccountsPayable] as $side => $subtype) {
-            $ids = Account::withoutGlobalScopes()
-                ->where('company_id', $cheque->company_id)
-                ->where('subtype', $subtype->value)
-                ->whereIn('id', $accountIds)
-                ->pluck('id');
-
-            foreach ($ids as $id) {
-                $sides[(int) $id] = $side;
-            }
-        }
-
-        return $sides;
+        return (int) $accountId;
     }
 
     protected function lockRate(Cheque $cheque): string

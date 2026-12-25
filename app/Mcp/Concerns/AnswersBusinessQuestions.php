@@ -50,9 +50,9 @@ trait AnswersBusinessQuestions
      */
     protected function requireAbility(string $ability): ?Response
     {
-        $key = app()->bound('current_api_key') ? app('current_api_key') : null;
+        $key = $this->apiKey();
 
-        if ($key instanceof CompanyApiKey && ! $key->hasAbility($ability)) {
+        if ($key !== null && ! $key->hasAbility($ability)) {
             return Response::error("This API key is not permitted to perform the \"{$ability}\" action.");
         }
 
@@ -95,6 +95,15 @@ trait AnswersBusinessQuestions
     }
 
     /**
+     * Whether this connection may view the activity, for a tool that leaves
+     * out what it may not rather than refusing the whole answer.
+     */
+    protected function actorViews(Activity $activity): bool
+    {
+        return $this->requirePermission($activity) === null;
+    }
+
+    /**
      * Whether this connection may see balances in the activity (View
      * balance): tools that list accounts or contacts leave balances out
      * otherwise rather than refusing the whole answer.
@@ -126,17 +135,45 @@ trait AnswersBusinessQuestions
     private function actorPermissions(): ?PermissionSet
     {
         $company = $this->company();
-        $user = Auth::guard('api')->user();
+        $key = $this->apiKey();
 
-        if ($user instanceof User) {
-            return $user->permissions($company);
+        if ($key !== null) {
+            return app(PermissionResolver::class)->forApiKey($key, $company);
         }
 
+        return $this->oauthUser()?->permissions($company)
+            ?? app(PermissionResolver::class)->forUnattributed($company);
+    }
+
+    /**
+     * The API key this request signed in with, or null on an OAuth
+     * connection. Only AuthenticateApiKey binds it, once the key has checked
+     * out, and BindMcpCompany drops any left over before an OAuth request.
+     */
+    protected function apiKey(): ?CompanyApiKey
+    {
         $key = app()->bound('current_api_key') ? app('current_api_key') : null;
 
-        return $key instanceof CompanyApiKey
-            ? app(PermissionResolver::class)->forApiKey($key, $company)
-            : app(PermissionResolver::class)->forUnattributed($company);
+        return $key instanceof CompanyApiKey ? $key : null;
+    }
+
+    /**
+     * The member an OAuth connection acts as, or null on an API-key one.
+     *
+     * The `api` guard is asked only when no key signed the request in: it
+     * can't be built without Passport's signing keys, which an installation
+     * that uses API keys alone never generates, and a request that carries
+     * both is the key's.
+     */
+    protected function oauthUser(): ?User
+    {
+        if ($this->apiKey() !== null) {
+            return null;
+        }
+
+        $user = Auth::guard('api')->user();
+
+        return $user instanceof User ? $user : null;
     }
 
     /**
@@ -186,25 +223,38 @@ trait AnswersBusinessQuestions
      */
     protected function resolveCustomer(string $needle): Contact|string
     {
+        return $this->resolveContact($needle, 'customer');
+    }
+
+    /**
+     * {@see resolveCustomer()}, for a customer or a vendor. A contact that is
+     * not one is never returned: naming it by its API id says so.
+     *
+     * @param  'customer'|'vendor'  $role
+     */
+    protected function resolveContact(string $needle, string $role): Contact|string
+    {
         $needle = trim($needle);
 
         if ($needle === '') {
-            return 'Please name the customer (a name, a fragment of one, or its API id).';
+            return "Please name the {$role} (a name, a fragment of one, or its API id).";
         }
 
-        $customers = fn (): Builder => Contact::query()->where('is_customer', true);
+        $contacts = fn (): Builder => Contact::query()->where("is_{$role}", true);
 
-        if (ctype_digit($needle) && ($byId = $customers()->find((int) $needle)) instanceof Contact) {
-            return $byId;
+        if (ctype_digit($needle) && ($byId = Contact::query()->find((int) $needle)) instanceof Contact) {
+            return $byId->getAttribute("is_{$role}")
+                ? $byId
+                : "The contact with API id {$byId->id} is not a {$role}.";
         }
 
-        $exact = $customers()->whereRaw('LOWER(display_name) = ?', [mb_strtolower($needle)])->get();
+        $exact = $contacts()->whereRaw('LOWER(display_name) = ?', [mb_strtolower($needle)])->get();
 
         if ($exact->count() === 1) {
             return $exact->first();
         }
 
-        $matches = $customers()
+        $matches = $contacts()
             ->where(fn (Builder $q) => $this->whereContains($this->whereContains($q, 'display_name', $needle), 'company_name', $needle, 'or'))
             ->orderBy('display_name')
             ->limit(11)
@@ -215,7 +265,7 @@ trait AnswersBusinessQuestions
         }
 
         if ($matches->isEmpty()) {
-            return "No customer matched \"{$needle}\".";
+            return "No {$role} matched \"{$needle}\".";
         }
 
         $list = $matches->take(10)
@@ -224,7 +274,7 @@ trait AnswersBusinessQuestions
 
         $more = $matches->count() > 10 ? "\n…and more. Narrow the name, or pass the API id." : '';
 
-        return "Several customers match \"{$needle}\". Pass one of these API ids, or a more specific name:\n{$list}{$more}";
+        return "Several {$role}s match \"{$needle}\". Pass one of these API ids, or a more specific name:\n{$list}{$more}";
     }
 
     /**

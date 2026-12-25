@@ -20,6 +20,8 @@ use Illuminate\Notifications\Notification;
  * ({@see CustomerMailSender}) but shown under the company's name, with Reply-To pointed at the company
  * so customer replies reach them. The message body is editable per send. The PDF
  * is rendered at delivery time so the queued job stays small.
+ *
+ * Without a $payUrl the email carries the PDF and no links at all.
  */
 class InvoiceSharedNotification extends Notification implements CustomerFacingNotification, ShouldQueue
 {
@@ -32,7 +34,7 @@ class InvoiceSharedNotification extends Notification implements CustomerFacingNo
     public function __construct(
         public Invoice $invoice,
         public Company $company,
-        public string $payUrl,
+        public ?string $payUrl,
         public string $message,
         public ?string $replyToAddress = null,
         public ?string $senderName = null,
@@ -66,8 +68,9 @@ class InvoiceSharedNotification extends Notification implements CustomerFacingNo
     {
         $companyName = $this->company->brand_name ?: $this->company->name;
         $senderName = $this->senderName ?: $companyName;
-        $amount = DocumentNumbers::using($this->company, fn (): string => DocumentNumbers::number($this->invoice->total_cents / 100, 2)).' '.$this->company->currency_code;
+        $amount = DocumentNumbers::using($this->company, fn (): string => DocumentNumbers::number($this->invoice->total_cents / 100, 2)).' '.$this->company->currencyCodeFor($this->invoice->currency_code);
         $renderer = app(InvoicePdfRenderer::class);
+        $nothingToPay = (int) $this->invoice->total_cents === 0;
 
         // We can't send *as* the company's own address (that domain isn't one
         // this installation may send for), so the From is the installation's
@@ -97,13 +100,17 @@ class InvoiceSharedNotification extends Notification implements CustomerFacingNo
         return $mail
             ->markdown('emails.invoice-shared', [
                 'companyName' => $companyName,
+                'companyLogo' => $this->company->emailLogo(),
                 'introMessage' => $this->message,
-                'detailLine' => __('Invoice :no — :amount, due :due.', [
-                    'no' => $this->invoice->invoice_no,
-                    'amount' => $amount,
-                    'due' => $this->invoice->due_date?->toDateString() ?? __('on receipt'),
-                ]),
+                'detailLine' => $nothingToPay
+                    ? __('Invoice :no — :amount. There is nothing to pay.', ['no' => $this->invoice->invoice_no, 'amount' => $amount])
+                    : __('Invoice :no — :amount, due :due.', [
+                        'no' => $this->invoice->invoice_no,
+                        'amount' => $amount,
+                        'due' => $this->invoice->due_date?->toDateString() ?? __('on receipt'),
+                    ]),
                 'actionUrl' => $this->payUrl,
+                'actionLabel' => $nothingToPay ? __('View invoice') : __('View & pay invoice'),
             ])
             ->attachData($renderer->raw($this->company, $this->invoice), $renderer->filename($this->invoice), [
                 'mime' => 'application/pdf',

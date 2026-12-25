@@ -67,6 +67,11 @@ new #[Title('Invoice settings')] class extends Component {
 
     public string $emailFromName = '';
 
+    /** Whether invoice emails carry the online link ('link') or only the PDF ('pdf'). */
+    public string $emailFormat = 'link';
+
+    public bool $emailCcSelf = false;
+
     public string $emailDefaultMessage = '';
 
     public string $estimateEmailDefaultMessage = '';
@@ -101,6 +106,8 @@ new #[Title('Invoice settings')] class extends Component {
         $this->footerMessage = (string) ($settings->footer_message ?? '');
         $this->emailFromAddress = (string) ($settings->email_from_address ?? '');
         $this->emailFromName = (string) ($settings->email_from_name ?? '');
+        $this->emailFormat = $settings->email_include_link ? 'link' : 'pdf';
+        $this->emailCcSelf = (bool) $settings->email_cc_self;
         $this->emailDefaultMessage = (string) ($settings->email_default_message ?? '');
         $this->estimateEmailDefaultMessage = (string) ($settings->estimate_email_default_message ?? '');
         $this->paymentInstructions = (string) ($settings->payment_instructions ?? '');
@@ -144,6 +151,8 @@ new #[Title('Invoice settings')] class extends Component {
             'footerMessage' => ['nullable', 'string', 'max:1000'],
             'emailFromAddress' => ['nullable', 'email', 'max:255'],
             'emailFromName' => ['nullable', 'string', 'max:255'],
+            'emailFormat' => ['required', Rule::in(['link', 'pdf'])],
+            'emailCcSelf' => ['boolean'],
             'emailDefaultMessage' => ['nullable', 'string', 'max:2000'],
             'estimateEmailDefaultMessage' => ['nullable', 'string', 'max:2000'],
             'paymentInstructions' => ['nullable', 'string', 'max:2000'],
@@ -209,6 +218,8 @@ new #[Title('Invoice settings')] class extends Component {
                 'footer_message' => filled($validated['footerMessage']) ? trim($validated['footerMessage']) : null,
                 'email_from_address' => filled($validated['emailFromAddress']) ? trim($validated['emailFromAddress']) : null,
                 'email_from_name' => filled($validated['emailFromName']) ? trim($validated['emailFromName']) : null,
+                'email_include_link' => $validated['emailFormat'] === 'link',
+                'email_cc_self' => (bool) $validated['emailCcSelf'],
                 'email_default_message' => filled($validated['emailDefaultMessage']) ? trim($validated['emailDefaultMessage']) : null,
                 'estimate_email_default_message' => filled($validated['estimateEmailDefaultMessage']) ? trim($validated['estimateEmailDefaultMessage']) : null,
                 'payment_instructions' => filled($validated['paymentInstructions']) ? trim($validated['paymentInstructions']) : null,
@@ -256,11 +267,11 @@ new #[Title('Invoice settings')] class extends Component {
             <div class="space-y-4 rounded-lg border border-border p-4">
                 <div>
                     <flux:heading size="sm">{{ __('Header') }}</flux:heading>
-                    <flux:subheading>{{ __('Choose what prints at the top of your documents, under the logo. Upload the logo and set its size on your company branding settings.') }}</flux:subheading>
+                    <flux:subheading>{{ __('Choose what prints at the top of your documents, under the logo. Upload the logo and set its size in your organization’s branding settings.') }}</flux:subheading>
                 </div>
 
-                <flux:switch wire:model="showLogo" :label="__('Show document logo')" :description="__('Uses the document logo from your company branding settings.')" data-test="invoice-show-logo" />
-                <flux:switch wire:model="showCompanyName" :label="__('Show company name')" data-test="invoice-show-company-name" />
+                <flux:switch wire:model="showLogo" :label="__('Show document logo')" :description="__('Uses the document logo from your organization’s branding settings.')" data-test="invoice-show-logo" />
+                <flux:switch wire:model="showCompanyName" :label="__('Show organization name')" data-test="invoice-show-company-name" />
                 <flux:switch wire:model="showLegalName" :label="__('Show legal name')" data-test="invoice-show-legal-name" />
                 <flux:switch wire:model="showCompanyAddress" :label="__('Show address')" data-test="invoice-show-company-address" />
                 <flux:switch wire:model="showCompanyPhone" :label="__('Show phone number')" data-test="invoice-show-company-phone" />
@@ -359,8 +370,14 @@ new #[Title('Invoice settings')] class extends Component {
                     <flux:subheading>{{ __('Used when you send an invoice to a customer from the invoice page. Emails are sent from our address but appear under your name.') }}</flux:subheading>
                 </div>
 
-                <flux:input wire:model="emailFromName" :label="__('Sender name')" maxlength="255" :description="__('Shown as the sender. Defaults to your company name if left blank.')" data-test="invoice-email-from-name" />
+                <flux:input wire:model="emailFromName" :label="__('Sender name')" maxlength="255" :description="__('Shown as the sender. Defaults to your organization name if left blank.')" data-test="invoice-email-from-name" />
                 <flux:input type="email" wire:model="emailFromAddress" :label="__('Reply-to email address')" maxlength="255" :description="__('Customer replies go here. Leave blank to use the system default.')" data-test="invoice-email-from-address" />
+                <flux:radio.group wire:model="emailFormat" :label="__('What invoice emails contain')" :description="__('Also applies to payment reminders and to recurring invoices that are emailed automatically.')" data-test="invoice-email-format">
+                    <flux:radio value="link" :label="__('PDF and a link to view and pay online')" />
+                    <flux:radio value="pdf" :label="__('PDF only, with no links')" />
+                </flux:radio.group>
+                @php($businessEmail = implode(', ', $company->businessEmailsFor(null)))
+                <flux:switch wire:model="emailCcSelf" :label="__('CC my business email by default')" :description="$businessEmail ? __('Ticks the box when you send an invoice or estimate, and copies :email on reminders and automatic invoice emails.', ['email' => $businessEmail]) : __('Ticks the box when you send an invoice or estimate. Reminders and automatic invoice emails are copied once your organization has an email address.')" data-test="invoice-email-cc-self" />
                 <flux:textarea wire:model="emailDefaultMessage" :label="__('Default message to customer')" rows="4" :description="__('Pre-fills the message when you email an invoice to a customer with no message of their own. You can edit it per invoice before sending.')" data-test="invoice-email-default-message" />
                 @if ($company->features_estimates)
                     <flux:textarea wire:model="estimateEmailDefaultMessage" :label="__('Default message on estimate emails')" rows="4" :description="__('Pre-fills the message when you email an estimate to a customer with no message of their own. You can edit it before sending.')" data-test="estimate-email-default-message" />

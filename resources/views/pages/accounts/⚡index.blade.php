@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\Database\OrganizationTurn;
 use Illuminate\Database\Eloquent\Builder;
 use App\Livewire\Concerns\DeletesListRecords;
 use App\Actions\Accounting\MergeAccounts;
@@ -363,7 +364,7 @@ new #[Title('Chart of Accounts')] class extends Component {
             return;
         }
 
-        $result = $importer->commitForCompany($this->importFile->getRealPath(), $this->company);
+        $result = OrganizationTurn::aside(fn () => $importer->commitForCompany($this->importFile->getRealPath(), $this->company));
         $this->applyImportResult($result);
 
         // The commit runs in one transaction: any failure rolls back every row, so
@@ -1080,7 +1081,7 @@ new #[Title('Chart of Accounts')] class extends Component {
                                         @if ($depth > 0)
                                             <span class="me-1 text-muted-foreground" aria-hidden="true">&rsaquo;</span>
                                         @endif
-                                        <a href="{{ $ledgerUrl }}" wire:navigate class="hover:underline" title="{{ filled($account->description) ? $account->description : __('View ledger') }}" data-test="account-name-link">{{ $account->displayName() }}</a>
+                                        <a href="{{ $ledgerUrl }}" wire:navigate class="hover:underline" title="{{ filled($account->description) ? \App\Support\Locales::name($account->description) : __('View ledger') }}" data-test="account-name-link">{{ $account->displayName() }}</a>
                                         @if ($account->is_system)
                                             <flux:badge color="zinc" size="sm" class="ms-2">{{ __('System') }}</flux:badge>
                                         @endif
@@ -1095,7 +1096,7 @@ new #[Title('Chart of Accounts')] class extends Component {
                                         <td class="hidden px-4 py-2 text-muted-foreground lg:table-cell">{{ $account->subtype->label() }}</td>
                                     @endif
                                     @if ($showDescriptionColumn)
-                                        <td class="hidden max-w-64 truncate px-4 py-2 text-muted-foreground lg:table-cell" title="{{ $account->description }}">{{ \Illuminate\Support\Str::limit((string) $account->description, 60) }}</td>
+                                        <td class="hidden max-w-64 truncate px-4 py-2 text-muted-foreground lg:table-cell" title="{{ \App\Support\Locales::name($account->description) }}">{{ \Illuminate\Support\Str::limit(\App\Support\Locales::name($account->description), 60) }}</td>
                                     @endif
                                     @if ($showGifiColumn)
                                         <td class="hidden px-4 py-2 font-mono text-muted-foreground lg:table-cell">{{ $account->gifi_code }}</td>
@@ -1225,23 +1226,7 @@ new #[Title('Chart of Accounts')] class extends Component {
             @if ($this->showDefaultTaxCodeField)
                 <flux:field>
                     <flux:label>{{ __('Default tax codes') }}</flux:label>
-                    <flux:dropdown>
-                        <flux:button
-                            variant="outline"
-                            icon:trailing="chevron-down"
-                            class="w-full justify-between font-normal"
-                            data-test="account-default-tax-code-select"
-                        >
-                            <span class="truncate">{{ $this->taxCodeOptions->whereIn('id', $form_default_tax_code_ids)->map->label()->implode(', ') ?: __('— None —') }}</span>
-                        </flux:button>
-                        <flux:menu>
-                            <flux:menu.checkbox.group wire:model.live="form_default_tax_code_ids">
-                                @foreach ($this->taxCodeOptions as $taxCode)
-                                    <flux:menu.checkbox value="{{ $taxCode->id }}" :disabled="count($form_default_tax_code_ids) === 2 && ! in_array($taxCode->id, $form_default_tax_code_ids)" keep-open>{{ $taxCode->label() }} — {{ $taxCode->displayName() }}</flux:menu.checkbox>
-                                @endforeach
-                            </flux:menu.checkbox.group>
-                        </flux:menu>
-                    </flux:dropdown>
+                    <x-tax-picker model="form_default_tax_code_ids" :options="$this->taxCodeOptions" :selected="$form_default_tax_code_ids" :empty="__('— None —')" named test="account-default-tax-code-select" />
                     <flux:description>{{ __('Pre-selected on transaction lines posting to this account. Pick up to two (e.g. GST and QST) — each is applied separately on the line.') }}</flux:description>
                     <flux:error name="form_default_tax_code_ids" />
                 </flux:field>
@@ -1280,7 +1265,7 @@ new #[Title('Chart of Accounts')] class extends Component {
                 @if (\App\Models\OpeningBalanceState::for($company) !== null && (auth()->user()?->permissions($company)->canView(\App\Enums\Activity::OpeningBalances) ?? false))
                     <flux:callout icon="scale" data-test="account-opening-balance-workspace-hint">
                         <flux:callout.text>
-                            {{ __('This company has an Opening Balances workspace — balances entered there stay reconciled against your draft trial balance.') }}
+                            {{ __('This organization has an Opening Balances workspace — balances entered there stay reconciled against your draft trial balance.') }}
                             <flux:link :href="route('opening-balances.index', ['company' => $company->slug])" wire:navigate>{{ __('Open it') }}</flux:link>
                         </flux:callout.text>
                     </flux:callout>
@@ -1444,7 +1429,7 @@ new #[Title('Chart of Accounts')] class extends Component {
                                             <td class="px-3 py-1.5 font-mono">{{ $row['code'] }}</td>
                                             <td class="px-3 py-1.5">{{ $row['name'] }}</td>
                                             <td class="px-3 py-1.5 text-muted-foreground" data-test="accounts-import-preview-parent">{{ $row['parent'] ?? '' }}</td>
-                                            <td class="px-3 py-1.5">{{ $row['action'] }}</td>
+                                            <td class="px-3 py-1.5">{{ \App\Support\Locales::name($row['action']) }}</td>
                                         </tr>
                                     @endforeach
                                 </tbody>

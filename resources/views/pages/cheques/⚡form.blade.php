@@ -8,10 +8,12 @@ use App\Exceptions\Posting\PeriodLockedException;
 use App\Exceptions\Posting\PostingValidationException;
 use App\Livewire\Concerns\AppliesBusinessUse;
 use App\Livewire\Concerns\EntersExchangeRate;
+use App\Livewire\Concerns\FillsVendorLineDefaults;
 use App\Livewire\Concerns\GuardsEditLockedForm;
 use App\Livewire\Concerns\HandlesPeriodLockOverride;
 use App\Livewire\Concerns\ManagesLineContacts;
 use App\Livewire\Concerns\ManagesPayeeCombo;
+use App\Livewire\DocumentSave;
 use App\Models\Account;
 use App\Models\Attachment;
 use App\Models\Cheque;
@@ -35,7 +37,6 @@ use Flux\Flux;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Title;
@@ -48,6 +49,7 @@ new #[Title('Cheque')] class extends Component
 {
     use AppliesBusinessUse;
     use EntersExchangeRate;
+    use FillsVendorLineDefaults;
     use GuardsEditLockedForm;
     use HandlesPeriodLockOverride;
     use ManagesLineContacts;
@@ -319,7 +321,9 @@ new #[Title('Cheque')] class extends Component
 
     /**
      * Default the memo to the supplier's account number so it prints on the
-     * cheque (QuickBooks behaviour). The user can still overwrite it.
+     * cheque (QuickBooks behaviour). The user can still overwrite it. A payee
+     * who is only a customer has no such number: theirs is the organization's
+     * own reference for them (Contact::paymentMemoDefault()).
      *
      * Also seeds any AR/AP line still missing a contact, so picking the payee
      * after coding the line pre-fills it the same way coding the line after
@@ -327,9 +331,11 @@ new #[Title('Cheque')] class extends Component
      */
     protected function afterPayeeSelected(Contact $contact): void
     {
-        if ($this->memo === '' && $contact->account_no) {
-            $this->memo = $contact->account_no;
+        if ($this->memo === '' && ($memo = $contact->paymentMemoDefault()) !== null) {
+            $this->memo = $memo;
         }
+
+        $this->fillVendorLineDefaults($contact);
 
         foreach (array_keys($this->lines) as $i) {
             $this->prefillLineContactFromPayee($i);
@@ -638,12 +644,11 @@ new #[Title('Cheque')] class extends Component
             return;
         }
 
-        $data = $this->validatedChequeData();
         $wasPosted = $this->cheque?->journal_entry_id !== null;
 
         try {
-            DB::transaction(function () use ($data, $poster, $wasPosted): void {
-                $this->cheque = app(SaveCheque::class)->handle($data, $this->cheque);
+            DocumentSave::whole($this, function () use ($poster, $wasPosted): void {
+                $this->cheque = app(SaveCheque::class)->handle($this->validatedChequeData(), $this->cheque);
 
                 $wasPosted ? $poster->repost($this->cheque) : $poster->post($this->cheque);
             });
@@ -664,7 +669,7 @@ new #[Title('Cheque')] class extends Component
 
         $label = $this->company->jurisdiction->cheque('singular');
 
-        Flux::toast(variant: 'success', text: $wasPosted ? $label.' updated.' : $label.' posted.');
+        Flux::toast(variant: 'success', text: $wasPosted ? __(':cheque updated.', ['cheque' => $label]) : __(':cheque posted.', ['cheque' => $label]));
         $this->redirectRoute('cheques.show', ['company' => $this->company->slug, 'cheque' => $this->cheque->id], navigate: true);
     }
 
@@ -737,8 +742,7 @@ new #[Title('Cheque')] class extends Component
 
     /**
      * Validate the form and shape it into the cents-based payload
-     * {@see SaveCheque} takes. Runs outside the save transaction so a
-     * validation failure never opens one.
+     * {@see SaveCheque} takes.
      *
      * $requireContacts gates the Accounts Receivable / Accounts Payable rule:
      * on at the post, off for a draft save.

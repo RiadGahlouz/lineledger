@@ -4,6 +4,7 @@ use Illuminate\Database\Eloquent\Builder;
 use App\Livewire\Concerns\DeletesListRecords;
 use App\Actions\Contacts\MergeContacts;
 use App\Enums\AccountType;
+use App\Enums\Activity;
 use App\Enums\JurisdictionCapability;
 use App\Enums\PermissionAction;
 use App\Livewire\Attributes\Requires;
@@ -17,6 +18,7 @@ use App\Models\PaymentTerm;
 use App\Models\TaxCode;
 use App\Services\AttachmentService;
 use App\Support\Access\ContactSignIn;
+use App\Support\Access\CurrentViewer;
 use App\Support\Contacts\ContactLinkResolver;
 use App\Support\Currency;
 use Flux\Flux;
@@ -80,6 +82,13 @@ new #[Title('Vendors')] class extends Component
 
     public string $f_account_no = '';
 
+    /**
+     * Whether the vendor being edited is a customer too: the two records are
+     * one contact with one account number. Locked: only openEdit() sets it.
+     */
+    #[Locked]
+    public bool $editingAlsoCustomer = false;
+
     public string $f_first_name = '';
 
     public string $f_last_name = '';
@@ -106,7 +115,8 @@ new #[Title('Vendors')] class extends Component
 
     public ?int $f_default_terms_id = null;
 
-    public ?int $f_default_tax_code_id = null;
+    /** @var array<int, int|string> Up to two default taxes, first = primary */
+    public array $f_default_tax_code_ids = [];
 
     public string $f_notes = '';
 
@@ -155,7 +165,7 @@ new #[Title('Vendors')] class extends Component
 
     public function sortBy(string $field): void
     {
-        if (! in_array($field, self::SORT_FIELDS, true)) {
+        if (! in_array($field, self::SORT_FIELDS, true) || ($field === 'open_balance' && ! $this->seesBalances)) {
             return;
         }
 
@@ -188,6 +198,7 @@ new #[Title('Vendors')] class extends Component
         $this->f_email = $c->email ?? '';
         $this->f_phone = $c->phone ?? '';
         $this->f_account_no = $c->account_no ?? '';
+        $this->editingAlsoCustomer = (bool) $c->is_customer;
         $this->f_first_name = $c->first_name ?? '';
         $this->f_last_name = $c->last_name ?? '';
         $this->f_job_title = $c->job_title ?? '';
@@ -201,7 +212,7 @@ new #[Title('Vendors')] class extends Component
         $this->f_currency_code = $c->currency_code;
         $this->f_default_expense_account_id = $c->default_expense_account_id;
         $this->f_default_terms_id = $c->default_terms_id;
-        $this->f_default_tax_code_id = $c->default_tax_code_id;
+        $this->f_default_tax_code_ids = array_values(array_filter([$c->default_tax_code_id, $c->default_secondary_tax_code_id]));
         $this->f_notes = $c->notes ?? '';
         $this->f_is_active = $c->is_active;
         $this->f_track_1099 = (bool) $c->track_1099;
@@ -279,7 +290,8 @@ new #[Title('Vendors')] class extends Component
             'f_currency_code' => ['nullable', 'string', Rule::in(array_keys(Currency::selectable()))],
             'f_default_expense_account_id' => ['nullable', 'integer', Rule::exists('accounts', 'id')->where('company_id', $this->company->id)],
             'f_default_terms_id' => ['nullable', 'integer', Rule::exists('payment_terms', 'id')->where('company_id', $this->company->id)],
-            'f_default_tax_code_id' => ['nullable', 'integer', Rule::exists('tax_codes', 'id')->where('company_id', $this->company->id)],
+            'f_default_tax_code_ids' => ['array', 'max:2'],
+            'f_default_tax_code_ids.*' => ['integer', 'distinct', Rule::exists('tax_codes', 'id')->where('company_id', $this->company->id)],
             'f_notes' => ['nullable', 'string'],
             'f_is_active' => ['boolean'],
             'f_track_1099' => ['boolean'],
@@ -292,7 +304,7 @@ new #[Title('Vendors')] class extends Component
             'company_name' => $validated['f_company_name'] ?: null,
             'email' => $validated['f_email'] ?: null,
             'phone' => $validated['f_phone'] ?: null,
-            'account_no' => $validated['f_account_no'] ?: null,
+            'account_no' => Contact::accountNoFrom($validated['f_account_no']),
             'first_name' => $validated['f_first_name'] ?: null,
             'last_name' => $validated['f_last_name'] ?: null,
             'job_title' => $validated['f_job_title'] ?: null,
@@ -305,7 +317,8 @@ new #[Title('Vendors')] class extends Component
             'billing_country' => mb_strtoupper($validated['f_billing_country']) ?: null,
             'default_expense_account_id' => $validated['f_default_expense_account_id'] ?: null,
             'default_terms_id' => $validated['f_default_terms_id'] ?: null,
-            'default_tax_code_id' => $validated['f_default_tax_code_id'] ?: null,
+            'default_tax_code_id' => $validated['f_default_tax_code_ids'][0] ?? null,
+            'default_secondary_tax_code_id' => $validated['f_default_tax_code_ids'][1] ?? null,
             'notes' => $validated['f_notes'] ?: null,
             'is_active' => $validated['f_is_active'],
             // 1099 tracking is a US-only concept; never set it for other jurisdictions.
@@ -486,10 +499,22 @@ new #[Title('Vendors')] class extends Component
         return $exists ? __('Another contact already uses this name.') : null;
     }
 
+    /**
+     * Whether this member may see what vendors are owed (View balance on Vendors). Without
+     * it the Open balance column and sorting by it are left out.
+     */
+    #[Computed]
+    public function seesBalances(): bool
+    {
+        return CurrentViewer::canViewBalances(Activity::Vendors);
+    }
+
     #[Computed]
     public function vendors()
     {
-        $orderColumn = $this->sortField === 'open_balance' ? 'ap_balance_cents' : 'display_name';
+        // ?sort=open_balance from someone who may not see balances sorts by name:
+        // the order alone would rank who is owed the most.
+        $orderColumn = $this->sortField === 'open_balance' && $this->seesBalances ? 'ap_balance_cents' : 'display_name';
         $dir = $this->sortDir === 'desc' ? 'desc' : 'asc';
 
         return Contact::query()
@@ -535,7 +560,7 @@ new #[Title('Vendors')] class extends Component
     #[Computed]
     public function taxCodeOptions()
     {
-        return TaxCode::query()->offeredForPurchases([$this->f_default_tax_code_id])->orderBy('code')->get(['id', 'code', 'name']);
+        return TaxCode::query()->offeredForPurchases($this->f_default_tax_code_ids)->orderBy('code')->get(['id', 'code', 'name']);
     }
 
     #[Computed]
@@ -565,11 +590,11 @@ new #[Title('Vendors')] class extends Component
     private function resetForm(): void
     {
         $this->reset([
-            'editingId', 'f_display_name', 'f_company_name', 'f_email', 'f_phone',
+            'editingId', 'editingAlsoCustomer', 'f_display_name', 'f_company_name', 'f_email', 'f_phone',
             'f_account_no', 'f_first_name', 'f_last_name', 'f_job_title', 'f_mobile',
             'f_billing_line1', 'f_billing_line2', 'f_billing_city', 'f_billing_region', 'f_billing_postal_code', 'f_billing_country',
             'f_currency_code', 'f_default_expense_account_id',
-            'f_default_terms_id', 'f_default_tax_code_id', 'f_notes', 'newAttachments',
+            'f_default_terms_id', 'f_default_tax_code_ids', 'f_notes', 'newAttachments',
             'f_track_1099', 'f_track_t4a', 'f_tax_number',
         ]);
         $this->f_is_active = true;
@@ -614,7 +639,9 @@ new #[Title('Vendors')] class extends Component
                             <div class="text-sm text-muted-foreground">{{ $vendor->phone }}</div>
                         @endif
                     </div>
-                    @if ($this->canViewReports)
+                    @if (! $this->seesBalances)
+                        {{-- No balance for this viewer. --}}
+                    @elseif ($this->canViewReports)
                         <a href="{{ $this->statementUrl($vendor) }}" class="text-right font-mono font-semibold hover:underline" data-test="vendor-card-statement-link">{{ number_format($vendor->ap_balance_cents / 100, 2) }}</a>
                     @else
                         <div class="text-right font-mono font-semibold">{{ number_format($vendor->ap_balance_cents / 100, 2) }}</div>
@@ -634,6 +661,7 @@ new #[Title('Vendors')] class extends Component
                     <th class="px-4 py-2 text-left"><x-sort-header field="name" :current-field="$sortField" :current-dir="$sortDir" :label="__('Name')" /></th>
                     <th class="px-4 py-2 text-left">{{ __('Email') }}</th>
                     <th class="px-4 py-2 text-left">{{ __('Phone') }}</th>
+                    @if ($this->seesBalances)
                     <th class="px-4 py-2 text-right">
                         <span class="inline-flex items-center justify-end gap-1">
                             <x-sort-header field="open_balance" :current-field="$sortField" :current-dir="$sortDir" :label="__('Open balance')" align="right" />
@@ -642,6 +670,7 @@ new #[Title('Vendors')] class extends Component
                             </flux:tooltip>
                         </span>
                     </th>
+                    @endif
                     <th class="px-4 py-2"></th>
                 </tr>
             </thead>
@@ -664,6 +693,7 @@ new #[Title('Vendors')] class extends Component
                         </td>
                         <td class="px-4 py-2 text-muted-foreground">{{ $vendor->email }}</td>
                         <td class="px-4 py-2 text-muted-foreground">{{ $vendor->phone }}</td>
+                        @if ($this->seesBalances)
                         <td class="px-4 py-2 text-right font-mono">
                             @if ($this->canViewReports)
                                 <a href="{{ $this->statementUrl($vendor) }}" class="hover:underline" data-test="vendor-statement-link">{{ number_format($vendor->ap_balance_cents / 100, 2) }}</a>
@@ -671,6 +701,7 @@ new #[Title('Vendors')] class extends Component
                                 {{ number_format($vendor->ap_balance_cents / 100, 2) }}
                             @endif
                         </td>
+                        @endif
                         <td class="px-4 py-2 text-right">
                             <flux:dropdown align="end">
                                 <flux:button variant="ghost" size="sm" icon="ellipsis-horizontal" data-test="vendor-actions-button" />
@@ -694,7 +725,7 @@ new #[Title('Vendors')] class extends Component
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="5" class="px-4 py-8 text-center text-muted-foreground">{{ __('No vendors yet.') }}</td></tr>
+                    <tr><td colspan="{{ $this->seesBalances ? 5 : 4 }}" class="px-4 py-8 text-center text-muted-foreground">{{ __('No vendors yet.') }}</td></tr>
                 @endforelse
             </tbody>
         </table>
@@ -720,7 +751,12 @@ new #[Title('Vendors')] class extends Component
                     @endif
                 </div>
                 <flux:input wire:model="f_company_name" :label="__('Company name')" />
-                <flux:input wire:model="f_account_no" :label="__('Account no.')" :description="__('Your account number with this supplier; prints on payment cheque memos.')" data-test="vendor-account-no" />
+                <div>
+                    <flux:input wire:model="f_account_no" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore :label="__('Account no.')" :description="__('Your account number with this supplier; prints on payment cheque memos.')" data-test="vendor-account-no" />
+                    @if ($editingAlsoCustomer)
+                        <flux:text class="mt-1 text-xs text-muted-foreground" data-test="vendor-account-no-shared">{{ __('This vendor is also a customer. The two share one account number, so a change here also changes their customer number.') }}</flux:text>
+                    @endif
+                </div>
                 <flux:input wire:model="f_email" type="email" :label="__('Email')" />
                 <flux:input wire:model="f_phone" :label="__('Phone')" />
             </div>
@@ -729,16 +765,15 @@ new #[Title('Vendors')] class extends Component
                 <flux:select wire:model="f_default_terms_id" :label="__('Default terms')">
                     <flux:select.option value="">{{ __('— None —') }}</flux:select.option>
                     @foreach ($this->termsOptions as $term)
-                        <flux:select.option :value="$term->id">{{ $term->name }}</flux:select.option>
+                        <flux:select.option :value="$term->id">{{ \App\Support\Locales::name($term->name) }}</flux:select.option>
                     @endforeach
                 </flux:select>
 
-                <flux:select wire:model="f_default_tax_code_id" :label="__('Default tax code')">
-                    <flux:select.option value="">{{ __('— None —') }}</flux:select.option>
-                    @foreach ($this->taxCodeOptions as $code)
-                        <flux:select.option :value="$code->id">{{ $code->label() }} — {{ $code->displayName() }}</flux:select.option>
-                    @endforeach
-                </flux:select>
+                <flux:field>
+                    <flux:label>{{ __('Default tax codes') }}</flux:label>
+                    <x-tax-picker model="f_default_tax_code_ids" :options="$this->taxCodeOptions" :selected="$f_default_tax_code_ids" :empty="__('— None —')" named test="vendor-default-tax" />
+                    <flux:error name="f_default_tax_code_ids" />
+                </flux:field>
             </div>
 
             <div class="space-y-4 border-t border-border pt-4">
@@ -751,7 +786,7 @@ new #[Title('Vendors')] class extends Component
                     <flux:input wire:model="f_mobile" :label="__('Mobile')" />
                 </div>
 
-                <flux:select wire:model="f_default_expense_account_id" :label="__('Default expense account')" :description="__('Pre-fills the account on new bills for this vendor.')">
+                <flux:select wire:model="f_default_expense_account_id" :label="__('Default expense account')" :description="__('Fills in the account on blank lines when you pick this vendor on a bill, expense, cheque, purchase order, vendor credit or recurring bill.')">
                     <flux:select.option value="">{{ __('— None —') }}</flux:select.option>
                     @foreach ($this->expenseAccountOptions as $acct)
                         <flux:select.option :value="$acct->id">{{ $acct->code }} — {{ $acct->displayName() }}</flux:select.option>

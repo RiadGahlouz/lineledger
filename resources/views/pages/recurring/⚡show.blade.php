@@ -2,6 +2,7 @@
 
 use App\Enums\Activity;
 use App\Enums\PermissionAction;
+use App\Enums\ScheduledWork;
 use App\Livewire\Attributes\GuardsEditLock;
 use App\Livewire\Attributes\Requires;
 use App\Livewire\Concerns\ShowsEditLock;
@@ -10,6 +11,7 @@ use App\Models\Company;
 use App\Models\Invoice;
 use App\Models\RecurringDocument;
 use App\Services\Recurring\RecurringDocumentGenerator;
+use App\Services\Recurring\ScheduleRefusal;
 use Flux\Flux;
 use Illuminate\Database\Eloquent\Model;
 use Livewire\Attributes\Computed;
@@ -60,8 +62,8 @@ new #[Title('Recurring schedule')] class extends Component {
     {
         try {
             $document = $generator->generateOne($this->recurring);
-        } catch (RuntimeException $e) {
-            Flux::toast(variant: 'danger', text: $e->getMessage());
+        } catch (Throwable $e) {
+            Flux::toast(variant: 'danger', text: ScheduleRefusal::reasonOrThrow($e));
 
             return;
         }
@@ -69,6 +71,10 @@ new #[Title('Recurring schedule')] class extends Component {
         $this->recurring->refresh();
 
         if ($document instanceof Invoice) {
+            if ($document->journal_entry_id === null && $this->autoPostProblem !== null) {
+                Flux::toast(variant: 'warning', text: $this->autoPostProblem);
+            }
+
             $this->redirectRoute(RecordRedirect::route('invoices.edit'), ['company' => $this->company->slug, 'invoice' => $document->id], navigate: true);
 
             return;
@@ -94,6 +100,23 @@ new #[Title('Recurring schedule')] class extends Component {
             : Bill::query()->where('recurring_document_id', $this->recurring->id);
 
         return $query->with('contact')->orderByDesc('id')->limit(50)->get();
+    }
+
+    /**
+     * Why invoices of this schedule are left as drafts although it is set to
+     * post them, or null. Stays until the last of them is posted or deleted.
+     */
+    #[Computed]
+    public function autoPostProblem(): ?string
+    {
+        $refused = $this->recurring->waitingPostProblem();
+        $code = $this->recurring->is_active || $refused !== null ? $this->recurring->taxCodeBlockingAutoPost() : null;
+
+        return match (true) {
+            $code !== null => __('Tax code :code has no tax agency, so this schedule\'s invoices are left as drafts instead of being posted. Choose its agency in Settings → Lists → Tax codes, then post those drafts.', ['code' => $code->code]),
+            $refused !== null => trans_choice('An invoice could not be posted, so it was left as a draft. Fix the cause, then post the draft below. Reason: :reason|:count invoices could not be posted, so they were left as drafts. Fix the cause, then post the drafts below. Latest reason: :reason', $this->recurring->refusedDrafts()->count(), ['reason' => \App\Support\Locales::name($refused)]),
+            default => null,
+        };
     }
 
     #[Computed]
@@ -157,9 +180,20 @@ new #[Title('Recurring schedule')] class extends Component {
         </div>
     </div>
 
+    @if ($recurring->is_active)
+    <x-paused-scheduled-work :company="$company" :work="ScheduledWork::RecurringDocuments">
+        <flux:link :href="route('recurring.index', ['company' => $company->slug])" wire:navigate>{{ __('Turn them on from the list of schedules') }}</flux:link>
+    </x-paused-scheduled-work>
+    @endif
+
     @if ($recurring->paused_reason)
         <flux:callout variant="warning" icon="exclamation-triangle" class="mb-6" :heading="__('Paused — needs attention')">
-            {{ $recurring->paused_reason }}
+            {{ \App\Support\Locales::name($recurring->paused_reason) }}
+        </flux:callout>
+    @endif
+    @if ($this->autoPostProblem)
+        <flux:callout variant="warning" icon="exclamation-triangle" class="mb-6" :heading="__('Needs attention')" data-test="auto-post-problem">
+            {{ $this->autoPostProblem }}
         </flux:callout>
     @endif
 
@@ -179,11 +213,11 @@ new #[Title('Recurring schedule')] class extends Component {
         <div>
             <flux:text size="sm" class="text-muted-foreground">{{ __('Status') }}</flux:text>
             <flux:heading>
-                @if ($recurring->paused_reason)
+                @if ($recurring->paused_reason || $this->autoPostProblem)
                     {{ __('Needs attention') }}
                 @elseif ($recurring->hasEnded())
                     {{ __('Ended') }}
-                @elseif (! $recurring->is_active)
+                @elseif (! $recurring->is_active || $company->pausesScheduledWork(ScheduledWork::RecurringDocuments))
                     {{ __('Paused') }}
                 @else
                     {{ __('Active') }}
@@ -209,7 +243,7 @@ new #[Title('Recurring schedule')] class extends Component {
                 @foreach ($recurring->lines as $line)
                     <tr>
                         <td class="px-4 py-2">{{ $line->description }}</td>
-                        <td class="px-4 py-2">{{ optional($line->account)->code }} — {{ optional($line->account)->name }}</td>
+                        <td class="px-4 py-2">{{ optional($line->account)->code }} — {{ optional($line->account)->displayName() }}</td>
                         <td class="px-4 py-2 text-right font-mono">{{ rtrim(rtrim((string) $line->quantity, '0'), '.') ?: '0' }}</td>
                         <td class="px-4 py-2 text-right font-mono">{{ number_format($line->unit_price_cents / 100, 2) }}</td>
                         <td class="px-4 py-2">{{ optional($line->taxCode)->label() ?? '—' }}</td>

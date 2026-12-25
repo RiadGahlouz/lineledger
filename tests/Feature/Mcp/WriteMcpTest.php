@@ -2,7 +2,9 @@
 
 use App\Enums\AccountSubtype;
 use App\Enums\AccountType;
+use App\Enums\InvoiceStatus;
 use App\Enums\McpProposalStatus;
+use App\Enums\Section;
 use App\Mcp\Tools\Write\ConfirmProposalTool;
 use App\Mcp\Tools\Write\ProposeExpenseTool;
 use App\Mcp\Tools\Write\ProposeInvoiceTool;
@@ -13,7 +15,13 @@ use App\Models\Contact;
 use App\Models\Invoice;
 use App\Models\JournalEntry;
 use App\Models\McpWriteProposal;
+use App\Models\TaxCode;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Laravel\Mcp\Request;
+use Laravel\Passport\Passport;
 
 /*
  | Drives the write-enabled MCP tools directly (instantiate the Tool, call handle()
@@ -120,6 +128,40 @@ it('Confirm: posts exactly once and a replay is a no-op', function () {
     expect((string) $again->content())->toContain('already confirmed');
     expect(Invoice::count())->toBe(1);
     expect(JournalEntry::count())->toBe(1);
+});
+
+it('Propose: asks for the price of a line, so nothing is given away by leaving it out', function (array $price) {
+    $company = writableTenant();
+    $customer = Contact::factory()->customer()->create();
+    $income = firstAccount(AccountType::Income);
+
+    $response = (new ProposeInvoiceTool)->handle(new Request([
+        'contact_id' => $customer->id,
+        'invoice_date' => '2026-03-01',
+        'lines' => [['account' => $income->id, 'description' => 'Mug', 'quantity' => 3, ...$price]],
+    ]));
+
+    expect($response->isError())->toBeTrue()
+        ->and((string) $response->content())->toContain('a numeric "unit_price" is required')
+        ->and(McpWriteProposal::count())->toBe(0);
+})->with(['left out' => [[]], 'null' => [['unit_price' => null]]]);
+
+it('Confirm: posts an invoice that comes to 0.00, paid at once', function () {
+    $company = writableTenant();
+    $customer = Contact::factory()->customer()->create();
+    $income = firstAccount(AccountType::Income);
+
+    (new ProposeInvoiceTool)->handle(new Request([
+        'contact_id' => $customer->id,
+        'invoice_date' => '2026-03-01',
+        'lines' => [['account' => $income->id, 'description' => 'Free sample', 'quantity' => 1, 'unit_price' => 0]],
+    ]));
+
+    $confirm = (new ConfirmProposalTool)->handle(new Request(['token' => McpWriteProposal::firstOrFail()->idempotency_key]));
+
+    expect($confirm->isError())->toBeFalse()
+        ->and(Invoice::sole()->status)->toBe(InvoiceStatus::Paid)
+        ->and(McpWriteProposal::firstOrFail()->confirmed_journal_entry_id)->not->toBeNull();
 });
 
 it('Propose: rejects a line targeting a system/control account', function () {
@@ -287,4 +329,125 @@ it('Propose: refused when agentic writes are not enabled for the company', funct
     expect($response->isError())->toBeTrue();
     expect((string) $response->content())->toContain('not enabled agentic writes');
     expect(McpWriteProposal::count())->toBe(0);
+});
+
+it('Confirm: says why when an invoice\'s tax has no agency, writes nothing, and works once it has one', function () {
+    writableTenant();
+    $levy = TaxCode::create(['code' => 'LEVY', 'name' => 'Local levy', 'rate_basis_points' => 300, 'agency_id' => null]);
+
+    (new ProposeInvoiceTool)->handle(new Request([
+        'contact_id' => Contact::factory()->customer()->create()->id,
+        'invoice_date' => '2026-03-01',
+        'lines' => [['account' => firstAccount(AccountType::Income)->id, 'quantity' => 1, 'unit_price' => 100, 'tax_code_id' => $levy->id]],
+    ]));
+    $token = McpWriteProposal::firstOrFail()->idempotency_key;
+
+    $refused = (new ConfirmProposalTool)->handle(new Request(['token' => $token]));
+
+    expect($refused->isError())->toBeTrue()
+        ->and((string) $refused->content())->toContain('nothing was written')->toContain('Tax code LEVY has no tax agency')
+        ->and(Invoice::count())->toBe(0)
+        ->and(McpWriteProposal::firstOrFail()->status)->toBe(McpProposalStatus::Pending);
+
+    $levy->update(['agency_id' => TaxCode::query()->whereNotNull('agency_id')->value('agency_id')]);
+
+    expect((new ConfirmProposalTool)->handle(new Request(['token' => $token]))->isError())->toBeFalse()
+        ->and(Invoice::sole()->journal_entry_id)->not->toBeNull();
+});
+
+/** Stage an invoice as whoever is bound now, and return its token. */
+function stagedInvoiceToken(): string
+{
+    $response = (new ProposeInvoiceTool)->handle(new Request([
+        'contact_id' => Contact::factory()->customer()->create()->id,
+        'invoice_date' => '2026-03-01',
+        'lines' => [['account' => firstAccount(AccountType::Income)->id, 'quantity' => 1, 'unit_price' => 100]],
+    ]));
+    expect($response->isError())->toBeFalse();
+
+    return McpWriteProposal::query()->latest('id')->firstOrFail()->idempotency_key;
+}
+
+it('Confirm: two confirmations at once post once, and both answer with the result', function () {
+    writableTenant();
+    $token = stagedInvoiceToken();
+
+    // The other confirmation runs in full just as this one starts to write.
+    $other = null;
+    Event::listen(TransactionBeginning::class, function () use (&$other, $token): void {
+        if ($other === null) {
+            $other = false;
+            $other = (new ConfirmProposalTool)->handle(new Request(['token' => $token]));
+        }
+    });
+
+    $locking = [];
+    DB::listen(function (QueryExecuted $query) use (&$locking): void {
+        if (str_contains($query->sql, 'mcp_write_proposals') && str_contains($query->sql, 'for update')) {
+            $locking[] = $query->sql;
+        }
+    });
+
+    $second = (new ConfirmProposalTool)->handle(new Request(['token' => $token]));
+
+    expect($other->isError())->toBeFalse()
+        ->and($second->isError())->toBeFalse()
+        ->and((string) $second->content())->toContain('already confirmed')
+        ->toContain(JournalEntry::query()->sole()->entry_no)
+        ->and(Invoice::query()->count())->toBe(1);
+
+    if (DB::getDriverName() === 'mysql') {
+        expect($locking)->toHaveCount(2);
+    }
+});
+
+it('Confirm: an API key confirms only what it proposed, and learns nothing of another\'s proposal', function () {
+    $company = writableTenant();
+    $proposer = app('current_api_key');
+    $token = stagedInvoiceToken();
+
+    bindMcpTenant($company);
+    $other = app('current_api_key');
+    $confirm = fn (string $token) => (new ConfirmProposalTool)->handle(new Request(['token' => $token]));
+    $unknown = (string) $confirm('no-such-token')->content();
+
+    expect($confirm($token)->isError())->toBeTrue()
+        ->and((string) $confirm($token)->content())->toBe($unknown)
+        ->and(McpWriteProposal::query()->sole()->status)->toBe(McpProposalStatus::Pending)
+        ->and(Invoice::query()->count())->toBe(0);
+
+    app()->instance('current_api_key', $proposer);
+    expect($confirm($token)->isError())->toBeFalse();
+
+    // Already confirmed, it is still unknown to the other key.
+    app()->instance('current_api_key', $other);
+    expect((string) $confirm($token)->content())->toBe($unknown);
+});
+
+it('Confirm: a signed-in person confirms their own proposals only', function () {
+    $company = writableTenant();
+    $key = app('current_api_key');
+    $keyToken = stagedInvoiceToken();
+    app()->forgetInstance('current_api_key');
+
+    $proposer = customSectionsMember($company, [Section::Customers]);
+    $colleague = customSectionsMember($company, [Section::Customers]);
+    $confirm = fn (string $token) => (new ConfirmProposalTool)->handle(new Request(['token' => $token]));
+
+    Passport::actingAs($proposer, ['mcp:use']);
+    $token = stagedInvoiceToken();
+    expect((string) $confirm($keyToken)->content())->toContain('No proposal was found');
+
+    Passport::actingAs($colleague, ['mcp:use']);
+    expect((string) $confirm($token)->content())->toContain('No proposal was found');
+
+    // An API key is another connection.
+    app()->instance('current_api_key', $key);
+    expect((string) $confirm($token)->content())->toContain('No proposal was found')
+        ->and(Invoice::query()->count())->toBe(0);
+    app()->forgetInstance('current_api_key');
+
+    Passport::actingAs($proposer, ['mcp:use']);
+    expect($confirm($token)->isError())->toBeFalse()
+        ->and(Invoice::query()->count())->toBe(1);
 });

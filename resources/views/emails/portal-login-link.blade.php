@@ -11,6 +11,10 @@
 
 {{ __('Click the button below to securely view your pay statements and tax slips from :company.', ['company' => $companyName]) }}
 
+@if (filled($contactName ?? null))
+{{ __('This link signs in :name.', ['name' => $contactName]) }}
+
+@endif
 <x-mail::button :url="$actionUrl">
 {{ __('View my pay') }}
 </x-mail::button>
@@ -19,11 +23,9 @@
 
 {{ __('If you did not request this, you can safely ignore this email.') }}
 
-{{-- Plain-text fallback for the button, same as Laravel's default. --}}
+{{-- The button's address, for mail apps where the button doesn't work. --}}
 <x-slot:subcopy>
-{{ __('If you’re having trouble clicking the ":actionText" button, copy and paste the URL below into your web browser:', ['actionText' => __('View my pay')]) }}
-
-<span class="break-all">[{{ $actionUrl }}]({{ $actionUrl }})</span>
+<x-mail::button-fallback :url="$actionUrl" :action="__('View my pay')" />
 </x-slot:subcopy>
 
 {{-- Footer: company name only — no platform branding. --}}

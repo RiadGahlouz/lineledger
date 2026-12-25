@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Concerns\BelongsToCompany;
 use App\Enums\BillType;
+use App\Enums\InvoiceStatus;
 use App\Enums\RecurrenceDayAnchor;
 use App\Enums\RecurrenceEndType;
 use App\Enums\RecurrenceFrequency;
@@ -18,6 +19,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
+/**
+ * @property RecurringAutomationMode|null $automation_mode
+ */
 #[Fillable([
     'company_id', 'document_type', 'automation_mode', 'contact_id', 'bill_type', 'vendor_reference',
     'terms_id', 'memo', 'name', 'frequency', 'start_date', 'day_of_month', 'day_anchor',
@@ -76,6 +80,56 @@ class RecurringDocument extends Model implements RecurringSchedule
     public function isBill(): bool
     {
         return $this->document_type === RecurringDocumentType::Bill;
+    }
+
+    /**
+     * The first tax code, if any, that keeps this schedule's invoices from being
+     * posted automatically: one that charges tax and has no tax agency to post it
+     * to. They are left as drafts instead.
+     */
+    public function taxCodeBlockingAutoPost(): ?TaxCode
+    {
+        if (! $this->isInvoice() || ! $this->automation_mode?->postsAutomatically()) {
+            return null;
+        }
+
+        return $this->lines
+            ->loadMissing(['taxCode', 'secondaryTaxCode'])
+            ->flatMap(fn (RecurringDocumentLine $line): array => [$line->taxCode, $line->secondaryTaxCode])
+            ->first(fn (?TaxCode $code): bool => $code !== null && $code->agency_id === null && (float) $code->rate_basis_points > 0);
+    }
+
+    /**
+     * The invoices this schedule was to post by itself and the books refused,
+     * still waiting as drafts. A draft nobody tried to post is not one of them.
+     *
+     * @return HasMany<Invoice, $this>
+     */
+    public function refusedDrafts(): HasMany
+    {
+        return $this->invoices()->where('status', InvoiceStatus::Draft->value)->whereNotNull('auto_post_problem');
+    }
+
+    /**
+     * Why the newest refused draft was refused, or null once none is waiting. A
+     * schedule that only drafts has nothing to say: each draft is there to review.
+     */
+    public function waitingPostProblem(): ?string
+    {
+        return $this->automation_mode?->postsAutomatically()
+            ? $this->refusedDrafts()->latest('id')->value('auto_post_problem')
+            : null;
+    }
+
+    /**
+     * Whether someone has to look at this schedule before it works as set up.
+     * The list counts the refused drafts for every row at once.
+     */
+    public function needsAttention(): bool
+    {
+        return $this->paused_reason !== null
+            || ($this->automation_mode?->postsAutomatically() && ($this->getAttributes()['refused_drafts_count'] ?? $this->refusedDrafts()->count()) > 0)
+            || ($this->is_active && $this->taxCodeBlockingAutoPost() !== null);
     }
 
     /**

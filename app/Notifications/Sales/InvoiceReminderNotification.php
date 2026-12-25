@@ -33,12 +33,19 @@ class InvoiceReminderNotification extends Notification implements CustomerFacing
     public ?int $reminderLogId = null;
 
     /**
+     * What the customer is asked for, in the invoice's currency: its balance
+     * less their credit on account. Null on a reminder queued before this was
+     * kept: the invoice's balance then. Not a constructor property, as above.
+     */
+    public ?int $amountDueCents = null;
+
+    /**
      * @param  list<string>  $cc
      */
     public function __construct(
         public Invoice $invoice,
         public Company $company,
-        public string $payUrl,
+        public ?string $payUrl,
         public string $subject,
         public string $body,
         public ?string $replyToAddress = null,
@@ -83,7 +90,15 @@ class InvoiceReminderNotification extends Notification implements CustomerFacing
     {
         $companyName = $this->company->brand_name ?: $this->company->name;
         $senderName = $this->senderName ?: $companyName;
-        $amount = DocumentNumbers::using($this->company, fn (): string => DocumentNumbers::number($this->invoice->balanceCents() / 100, 2)).' '.$this->company->currency_code;
+        $amountDue = $this->amountDueCents ?? $this->invoice->balanceCents();
+        $amount = DocumentNumbers::using($this->company, fn (): string => DocumentNumbers::number($amountDue / 100, 2)).' '.$this->company->currencyCodeFor($this->invoice->currency_code);
+        $detail = [
+            'no' => $this->invoice->invoice_no,
+            'amount' => $amount,
+            'due' => $this->invoice->due_date
+                ? CarbonImmutable::parse($this->invoice->due_date)->toDateString()
+                : __('on receipt'),
+        ];
         $renderer = app(InvoicePdfRenderer::class);
 
         $fromAddress = CustomerMailSender::fromAddress();
@@ -103,14 +118,11 @@ class InvoiceReminderNotification extends Notification implements CustomerFacing
         return $mail
             ->markdown('emails.invoice-shared', [
                 'companyName' => $companyName,
+                'companyLogo' => $this->company->emailLogo(),
                 'introMessage' => $this->body,
-                'detailLine' => __('Invoice :no — :amount outstanding, due :due.', [
-                    'no' => $this->invoice->invoice_no,
-                    'amount' => $amount,
-                    'due' => $this->invoice->due_date
-                        ? CarbonImmutable::parse($this->invoice->due_date)->toDateString()
-                        : __('on receipt'),
-                ]),
+                'detailLine' => $amountDue < $this->invoice->balanceCents()
+                    ? __('Invoice :no — :amount outstanding after the credit on your account, due :due.', $detail)
+                    : __('Invoice :no — :amount outstanding, due :due.', $detail),
                 'actionUrl' => $this->payUrl,
             ])
             ->attachData($renderer->raw($this->company, $this->invoice), $renderer->filename($this->invoice), [

@@ -29,16 +29,23 @@ final class CreateInvoiceFromTimeEntries
      */
     public function handle(Contact $customer, Collection $entries): Invoice
     {
-        $billable = $entries->filter(fn (TimeEntry $entry): bool => $entry->billable
-            && $entry->status === TimeEntryStatus::Approved
-            && $entry->invoice_id === null
-            && (int) $entry->customer_id === (int) $customer->id);
+        return DB::transaction(function () use ($customer, $entries): Invoice {
+            // As they are now: somebody else may have billed some of them since
+            // they were read.
+            $now = TimeEntry::query()->whereKey($entries->pluck('id')->all())->lockForUpdate()->get()->keyBy('id');
 
-        if ($billable->isEmpty()) {
-            throw new \RuntimeException(__('No approved, billable, un-billed time for this customer.'));
-        }
+            $billable = $entries
+                ->map(fn (TimeEntry $entry): ?TimeEntry => $now->get($entry->id))
+                ->filter(fn (?TimeEntry $entry): bool => $entry !== null
+                    && $entry->billable
+                    && $entry->status === TimeEntryStatus::Approved
+                    && $entry->invoice_id === null
+                    && (int) $entry->customer_id === (int) $customer->id);
 
-        return DB::transaction(function () use ($customer, $billable): Invoice {
+            if ($billable->isEmpty()) {
+                throw new \RuntimeException(__('No approved, billable, un-billed time for this customer.'));
+            }
+
             $company = app('current_company');
 
             // Last-resort income account so a missing item/customer default still
@@ -69,15 +76,20 @@ final class CreateInvoiceFromTimeEntries
                     $rateCents = $entry->billable_rate_cents;
                     $accountId = $customer->default_income_account_id ?? $defaultIncomeAccountId;
                     $taxCodeId = $customer->default_tax_code_id;
-                    $secondaryTaxCodeId = null;
+                    $secondaryTaxCodeId = $customer->default_secondary_tax_code_id;
                     $itemName = null;
 
                     if ($entry->item_id !== null && isset($itemsById[$entry->item_id])) {
                         $item = $itemsById[$entry->item_id];
                         $rateCents ??= $item->default_price_cents;
                         $accountId = $item->income_account_id ?? $accountId;
-                        $taxCodeId = $item->default_tax_code_id ?? $taxCodeId;
-                        $secondaryTaxCodeId = $item->default_secondary_tax_code_id;
+
+                        // The item's taxes replace the customer's as a pair.
+                        if ($item->default_tax_code_id !== null || $item->default_secondary_tax_code_id !== null) {
+                            $taxCodeId = $item->default_tax_code_id;
+                            $secondaryTaxCodeId = $item->default_secondary_tax_code_id;
+                        }
+
                         $itemName = $item->name;
                     }
 

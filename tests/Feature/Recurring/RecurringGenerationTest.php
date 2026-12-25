@@ -1,5 +1,6 @@
 <?php
 
+use App\Actions\Accounting\EnableCompanyCurrency;
 use App\Actions\Recurring\SaveRecurringDocument;
 use App\Enums\AccountSubtype;
 use App\Enums\AccountType;
@@ -15,6 +16,8 @@ use App\Models\JournalEntry;
 use App\Models\RecurringDocument;
 use App\Models\TaxCode;
 use App\Notifications\Sales\InvoiceSharedNotification;
+use App\Services\Currency\ExchangeRateProvider;
+use App\Services\Currency\Providers\NullExchangeRateProvider;
 use App\Services\Recurring\RecurringDocumentGenerator;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Notification;
@@ -358,6 +361,22 @@ it('degrades auto-post to a draft when the period is locked, without failing the
     expect($schedule->fresh()->occurrences_generated)->toBe(1);
 });
 
+it('leaves a foreign invoice as a draft when there is no exchange rate, without failing the run', function () {
+    Notification::fake();
+    app()->instance(ExchangeRateProvider::class, new NullExchangeRateProvider);
+    app(EnableCompanyCurrency::class)->handle($this->company, 'USD');
+    $abroad = Contact::create(['display_name' => 'US Co', 'is_customer' => true, 'currency_code' => 'USD', 'email' => 'buyer@us.test', 'invoice_emails_enabled' => true]);
+
+    $foreign = makeInvoiceSchedule(['contact_id' => $abroad->id, 'automation_mode' => 'post_and_email']);
+    $home = makeInvoiceSchedule(['automation_mode' => 'post']);
+    runGenerate();
+
+    expect(Invoice::query()->where('recurring_document_id', $foreign->id)->sole()->status)->toBe(InvoiceStatus::Draft)
+        ->and($foreign->fresh()->occurrences_generated)->toBe(1)
+        ->and(Invoice::query()->where('recurring_document_id', $home->id)->sole()->status)->toBe(InvoiceStatus::Posted);
+    Notification::assertNothingSent();
+});
+
 it('on catch-up posts every occurrence but emails only the most recent', function () {
     Notification::fake();
     $this->customer->update(['email' => 'buyer@acme.test', 'invoice_emails_enabled' => true]);
@@ -378,4 +397,32 @@ it('on catch-up posts every occurrence but emails only the most recent', functio
 
     // Posted all three, but only the latest is emailed.
     Notification::assertSentOnDemandTimes(InvoiceSharedNotification::class, 1);
+});
+
+it('leaves an invoice whose tax has no agency as a draft, and goes on to the next schedule', function () {
+    Notification::fake();
+    $this->customer->update(['email' => 'buyer@acme.test', 'invoice_emails_enabled' => true]);
+    $levy = TaxCode::create(['code' => 'LEVY', 'name' => 'Local levy', 'rate_basis_points' => 300, 'agency_id' => null]);
+    $line = ['item_id' => null, 'account_id' => $this->incomeAccount->id, 'description' => 'Service', 'quantity' => '1', 'unit_price_cents' => 10000, 'tax_code_id' => $levy->id];
+
+    $blocked = makeInvoiceSchedule(['automation_mode' => 'post_and_email', 'lines' => [$line]]);
+    $next = makeInvoiceSchedule(['automation_mode' => 'post']);
+    runGenerate();
+
+    $draft = Invoice::query()->where('recurring_document_id', $blocked->id)->sole();
+    expect($draft->status)->toBe(InvoiceStatus::Draft)
+        ->and($draft->journal_entry_id)->toBeNull()
+        ->and((int) $draft->total_cents)->toBe(10300)
+        ->and($blocked->fresh()->occurrences_generated)->toBe(1)
+        ->and(Invoice::query()->where('recurring_document_id', $next->id)->sole()->status)->toBe(InvoiceStatus::Posted)
+        ->and(JournalEntry::count())->toBe(1);
+
+    Notification::assertNothingSent();
+
+    // The schedule says what is wrong until the code has its agency.
+    expect($blocked->fresh()->taxCodeBlockingAutoPost()?->code)->toBe('LEVY')
+        ->and($next->fresh()->taxCodeBlockingAutoPost())->toBeNull();
+
+    $levy->update(['agency_id' => $this->gst->agency_id]);
+    expect($blocked->fresh()->taxCodeBlockingAutoPost())->toBeNull();
 });
